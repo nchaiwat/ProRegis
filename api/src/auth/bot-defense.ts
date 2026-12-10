@@ -9,6 +9,7 @@
  */
 
 import type { Request, Response } from 'express';
+import * as crypto from 'crypto';
 import {
   HttpException,
   HttpStatus,
@@ -18,6 +19,70 @@ import {
 
 const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 60 วินาที
 const RATE_LIMIT_MAX_REQUESTS = 10;     // 10 ครั้งต่อ IP
+export const MIN_HUMAN_ELAPSED_MS = 350;
+export const MAX_CHALLENGE_AGE_MS = 24 * 60 * 60 * 1000;
+
+function getChallengeSecret(override?: string): string {
+  return override || process.env.JWT_SECRET || 'WindowAsiaJWTSecretKey2026';
+}
+
+export function createLoginChallenge(secretKey?: string): {
+  challenge_token: string;
+  server_ts_ms: number;
+  min_elapsed_ms: number;
+} {
+  const server_ts_ms = Date.now();
+  const nonce = crypto.randomBytes(8).toString('hex');
+  const sig = crypto
+    .createHmac('sha256', getChallengeSecret(secretKey))
+    .update(`${server_ts_ms}.${nonce}`)
+    .digest('hex');
+  return {
+    challenge_token: `${server_ts_ms}.${nonce}.${sig}`,
+    server_ts_ms,
+    min_elapsed_ms: MIN_HUMAN_ELAPSED_MS,
+  };
+}
+
+export function verifyLoginChallenge(
+  token: string,
+  secretKey?: string,
+  nowMs = Date.now(),
+): {
+  valid: boolean;
+  deltaMs: number | null;
+  reason: 'OK' | 'INVALID_SIGNATURE' | 'TOO_FAST' | 'EXPIRED_CHALLENGE';
+} {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+    return { valid: false, deltaMs: null, reason: 'INVALID_SIGNATURE' };
+  }
+  const [tsStr, nonce, sig] = parts;
+  const expected = crypto
+    .createHmac('sha256', getChallengeSecret(secretKey))
+    .update(`${tsStr}.${nonce}`)
+    .digest('hex');
+
+  const sigBuf = Buffer.from(sig, 'utf8');
+  const expBuf = Buffer.from(expected, 'utf8');
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return { valid: false, deltaMs: null, reason: 'INVALID_SIGNATURE' };
+  }
+
+  const ts = Number(tsStr);
+  if (!Number.isFinite(ts)) {
+    return { valid: false, deltaMs: null, reason: 'INVALID_SIGNATURE' };
+  }
+
+  const deltaMs = nowMs - ts;
+  if (deltaMs < MIN_HUMAN_ELAPSED_MS) {
+    return { valid: false, deltaMs, reason: 'TOO_FAST' };
+  }
+  if (deltaMs > MAX_CHALLENGE_AGE_MS) {
+    return { valid: false, deltaMs, reason: 'EXPIRED_CHALLENGE' };
+  }
+  return { valid: true, deltaMs, reason: 'OK' };
+}
 
 // Corporate & Infrastructure IP Whitelist
 const WHITELISTED_IPS = new Set([
@@ -93,6 +158,8 @@ export interface BotDefensePayload {
   corporate_fax?: string;
   security_honey?: string;
   form_render_ts?: number;
+  login_challenge?: string;
+  client_elapsed_ms?: number;
 }
 
 /**
@@ -150,9 +217,39 @@ export function evaluateBotDefense(
     throw new UnauthorizedException('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
   }
 
-  // Layer 3: Submission Velocity & Timing Guard (< 400ms rejection)
+  // Layer 3: Submission Velocity & Timing Guard (Server-Signed HMAC Challenge -> Monotonic Fallback -> Legacy form_render_ts)
   let durationMs = 0;
-  if (body.form_render_ts) {
+  if (body.login_challenge) {
+    const check = verifyLoginChallenge(body.login_challenge);
+    durationMs = check.deltaMs ?? 0;
+    if (!check.valid) {
+      if (check.reason === 'EXPIRED_CHALLENGE' || check.reason === 'INVALID_SIGNATURE') {
+        res?.setHeader?.('X-Challenge-Expired', '1');
+      }
+      if (onViolation) {
+        Promise.resolve(
+          onViolation('BOT_TIMING_VIOLATION', clientIp, {
+            reason: check.reason,
+            duration_ms: check.deltaMs,
+          }),
+        ).catch(() => {});
+      }
+      throw new BadRequestException('ตรวจพบความผิดปกติของการส่งฟอร์ม กรุณาลองใหม่อีกครั้ง');
+    }
+  } else if (body.client_elapsed_ms !== undefined && body.client_elapsed_ms !== null) {
+    durationMs = Number(body.client_elapsed_ms);
+    if (!Number.isFinite(durationMs) || durationMs < MIN_HUMAN_ELAPSED_MS) {
+      if (onViolation) {
+        Promise.resolve(
+          onViolation('BOT_TIMING_VIOLATION', clientIp, {
+            reason: 'CLIENT_ELAPSED_TOO_FAST',
+            duration_ms: durationMs,
+          }),
+        ).catch(() => {});
+      }
+      throw new BadRequestException('ตรวจพบความเร็วการส่งข้อมูลผิดปกติ กรุณาลองใหม่อีกครั้ง');
+    }
+  } else if (body.form_render_ts) {
     durationMs = now - Number(body.form_render_ts);
     // If submitted under 400ms or time is in future by > 10s, reject as automated bot
     if (durationMs < 400 || durationMs < -10000) {

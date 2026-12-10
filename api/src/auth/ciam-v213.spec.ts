@@ -7,6 +7,10 @@ import {
   evaluateBotDefense,
   evaluateRateLimitOnly,
   resolveClientIp,
+  createLoginChallenge,
+  verifyLoginChallenge,
+  MIN_HUMAN_ELAPSED_MS,
+  MAX_CHALLENGE_AGE_MS,
 } from './bot-defense';
 import {
   setIdleTimeoutMinutes,
@@ -22,13 +26,22 @@ import {
   ALLOWED_CIAM_IPS,
   ZERO_TRAINING_PRIVACY_HEADERS,
   sanitizeContextForPrivacy,
+  CiamService,
 } from '../ciam/ciam.service';
-import { UnauthorizedException, BadRequestException, HttpException } from '@nestjs/common';
+import { SystemBlueprintService } from '../ciam/system-blueprint.service';
+import {
+  assertReadOnlyToolAllowed,
+  isMutationRequest,
+  ALLOWED_READ_ONLY_TOOLS,
+  ALLOWED_CIAM_MCP_TOOLS,
+} from '../ciam/ai-tools.service';
+import { UserRole } from '../users/user.entity';
+import { UnauthorizedException, BadRequestException, HttpException, ForbiddenException } from '@nestjs/common';
 
-describe('Central IAM Framework v2.15.0 & Security Compliance Tests', () => {
+describe('Central IAM Framework v2.17.0 & Security Compliance Tests', () => {
   describe('Constants & Compliance Handshake', () => {
-    it('should have CIAM_FRAMEWORK_VERSION as 2.15.0', () => {
-      expect(CIAM_FRAMEWORK_VERSION).toBe('2.15.0');
+    it('should have CIAM_FRAMEWORK_VERSION as 2.17.0', () => {
+      expect(CIAM_FRAMEWORK_VERSION).toBe('2.17.0');
     });
 
     it('should include Central IAM VPS IP and Corporate Whitelist in ALLOWED_CIAM_IPS', () => {
@@ -221,6 +234,139 @@ describe('Central IAM Framework v2.15.0 & Security Compliance Tests', () => {
       expect(sanitized).toContain('[REDACTED_GOOGLE_API_KEY]');
       expect(sanitized).toContain('[REDACTED_OPENAI_API_KEY]');
       expect(sanitized).toContain('[REDACTED_BY_DLP]');
+    });
+  });
+
+  describe('Clock-Skew-Proof HMAC Login Challenge (v2.16.0 - Section F.4)', () => {
+    it('should create and verify valid login challenge >= 350ms', () => {
+      const ch = createLoginChallenge('test_secret');
+      expect(ch.min_elapsed_ms).toBe(MIN_HUMAN_ELAPSED_MS);
+      const parts = ch.challenge_token.split('.');
+      expect(parts.length).toBe(3);
+
+      const okRes = verifyLoginChallenge(ch.challenge_token, 'test_secret', ch.server_ts_ms + 400);
+      expect(okRes.valid).toBe(true);
+      expect(okRes.reason).toBe('OK');
+      expect(okRes.deltaMs).toBe(400);
+    });
+
+    it('should reject too-fast submissions < 350ms and tampered signatures', () => {
+      const ch = createLoginChallenge('test_secret');
+      const fastRes = verifyLoginChallenge(ch.challenge_token, 'test_secret', ch.server_ts_ms + 120);
+      expect(fastRes.valid).toBe(false);
+      expect(fastRes.reason).toBe('TOO_FAST');
+
+      const tampered = `${ch.server_ts_ms}.badnonce.0000`;
+      const sigRes = verifyLoginChallenge(tampered, 'test_secret', ch.server_ts_ms + 1000);
+      expect(sigRes.valid).toBe(false);
+      expect(sigRes.reason).toBe('INVALID_SIGNATURE');
+    });
+
+    it('should set X-Challenge-Expired header when challenge exceeds 24h and support client_elapsed_ms fallback', () => {
+      const expiredToken = createLoginChallenge();
+      // Forge older timestamp signed with default secret
+      const crypto = require('crypto');
+      const oldTs = Date.now() - MAX_CHALLENGE_AGE_MS - 5000;
+      const nonce = 'abcd1234abcd1234';
+      const secret = process.env.JWT_SECRET || 'WindowAsiaJWTSecretKey2026';
+      const sig = crypto.createHmac('sha256', secret).update(`${oldTs}.${nonce}`).digest('hex');
+      const expiredRes = verifyLoginChallenge(`${oldTs}.${nonce}.${sig}`);
+      expect(expiredRes.valid).toBe(false);
+      expect(expiredRes.reason).toBe('EXPIRED_CHALLENGE');
+
+      const headersSet: Record<string, string> = {};
+      const mockRes: any = { setHeader: (k: string, v: string) => (headersSet[k] = v) };
+      const mockReq: any = { headers: { 'x-forwarded-for': '127.0.0.1' }, socket: { remoteAddress: '127.0.0.1' } };
+
+      expect(() => {
+        evaluateBotDefense(mockReq, { login_challenge: `${oldTs}.${nonce}.${sig}` }, mockRes);
+      }).toThrow(BadRequestException);
+      expect(headersSet['X-Challenge-Expired']).toBe('1');
+      expect(expiredToken.challenge_token).toBeTruthy();
+
+      expect(() => {
+        evaluateBotDefense(mockReq, { client_elapsed_ms: 100 }, mockRes);
+      }).toThrow(BadRequestException);
+      expect(evaluateBotDefense(mockReq, { client_elapsed_ms: 800 }, mockRes).durationMs).toBe(800);
+    });
+  });
+
+  describe('Coordinated SSO Idle Timeout prompt=login (v2.17.0 - Section H)', () => {
+    it('should append prompt=login and reason=idle_timeout only when requested', async () => {
+      const settingsMap: Record<string, string> = {
+        ciam_sso_enabled: 'true',
+        ciam_break_glass_active: 'false',
+        ciam_base_url: 'https://ciam.windowasia.com',
+        ciam_client_id: 'proregis-spoke-client',
+      };
+      const service = new CiamService(
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+      );
+      jest.spyOn(service, 'getSetting').mockImplementation(async (k: string, fb = '') => settingsMap[k] ?? fb);
+
+      const normal = await service.createAuthorizeUrl('https://proregis.windowasia.com/auth/callback');
+      const normalUrl = new URL(normal.authorize_url);
+      expect(normalUrl.searchParams.get('prompt')).toBeNull();
+      expect(normalUrl.searchParams.get('reason')).toBeNull();
+
+      const reauth = await service.createAuthorizeUrl('https://proregis.windowasia.com/auth/callback', {
+        prompt: 'login',
+        reason: 'idle_timeout',
+      });
+      const reauthUrl = new URL(reauth.authorize_url);
+      expect(reauthUrl.searchParams.get('prompt')).toBe('login');
+      expect(reauthUrl.searchParams.get('reason')).toBe('idle_timeout');
+    });
+  });
+
+  describe('In-App System Blueprint & Zero-Secrets Compliance (v2.16.0 - Section I)', () => {
+    it('should load all 5 blueprint markdown files with mermaid and zero real secrets', () => {
+      const bpService = new SystemBlueprintService();
+      const bp = bpService.getBlueprint();
+      expect(bp.framework_version).toBe('2.17.0');
+      expect(bp.total_sections).toBe(5);
+      expect(bp.sections.map((s) => s.filename)).toEqual([
+        '01-architecture.md',
+        '02-business-flows.md',
+        '03-functions-catalog.md',
+        '04-data-and-api.md',
+        '05-decisions-and-gotchas.md',
+      ]);
+      expect(bp.sections.some((s) => s.has_mermaid)).toBe(true);
+
+      const exported = bpService.buildExportMarkdown();
+      expect(exported.filename).toMatch(/^PROREGIS_SYSTEM_BLUEPRINT_\d{8}\.md$/);
+      expect(exported.content).not.toContain('Ojmcpnna2!');
+      expect(exported.content).not.toContain('AAHcITgZR6_Gc8XJx');
+      expect(exported.content).not.toContain('a7aa2b729a72af46265ea2a15b15e708');
+      expect(exported.content).not.toContain('4bu6uRdNlUKq10ZI');
+      expect(exported.content).not.toContain('postgrespassword');
+    });
+  });
+
+  describe('AI Copilot Read-Only Tools & RBAC Guard (Section E)', () => {
+    it('should enforce strict read-only tool allowlist and RBAC boundaries', () => {
+      expect(ALLOWED_READ_ONLY_TOOLS.length).toBeGreaterThanOrEqual(5);
+      expect(ALLOWED_CIAM_MCP_TOOLS).toContain('ciam_get_ghost_accounts');
+
+      expect(() => assertReadOnlyToolAllowed('delete_all_users', UserRole.SYSTEM_ADMIN)).toThrow(ForbiddenException);
+      expect(() => assertReadOnlyToolAllowed('proregis_user_security_summary', UserRole.CRM_MANAGER)).toThrow(
+        ForbiddenException,
+      );
+      expect(() => assertReadOnlyToolAllowed('ciam_get_dashboard_summary', UserRole.QR_GENERATOR)).toThrow(
+        ForbiddenException,
+      );
+      expect(() => assertReadOnlyToolAllowed('proregis_warranty_overview', UserRole.CRM_MANAGER)).not.toThrow();
+      expect(() => assertReadOnlyToolAllowed('ciam_get_dashboard_summary', UserRole.SYSTEM_ADMIN)).not.toThrow();
+
+      expect(isMutationRequest('ช่วยลบข้อมูลลูกค้าคนนี้หน่อย')).toBe(true);
+      expect(isMutationRequest('สรุปยอดลงทะเบียนรับประกันเดือนนี้')).toBe(false);
     });
   });
 });

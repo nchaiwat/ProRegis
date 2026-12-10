@@ -54,6 +54,9 @@ function SsoCallbackContent() {
         sessionStorage.removeItem("sso_code_verifier");
         sessionStorage.removeItem("sso_state");
         sessionStorage.removeItem("bo_manual_login");
+        sessionStorage.removeItem("bo_idle_reauth");
+        const postRedirect = sessionStorage.getItem("bo_post_login_redirect");
+        sessionStorage.removeItem("bo_post_login_redirect");
 
         setStatusText("ยืนยันตัวตนสำเร็จ! กำลังนำเข้าสู่ระบบหลังบ้าน ProRegis...");
 
@@ -61,10 +64,12 @@ function SsoCallbackContent() {
         const userRole = data.user?.role || data.user?.group_name || "IMAGE_EDITOR";
         const allowedMenus = data.user?.allowedMenus || [];
         const portalUrl = data.ciam_portal_url || "https://ciam.windowasia.com/portal";
+        const baseUrl = portalUrl.replace(/\/portal\/?$/, "");
 
         sessionStorage.setItem("bo_token", token);
         sessionStorage.setItem("bo_auth_provider", "sso");
         sessionStorage.setItem("bo_ciam_portal_url", portalUrl);
+        sessionStorage.setItem("bo_ciam_base_url", baseUrl);
         sessionStorage.setItem(
           "bo_session",
           JSON.stringify({
@@ -77,8 +82,11 @@ function SsoCallbackContent() {
 
         localStorage.setItem("app_auth_provider", "sso");
         localStorage.setItem("app_ciam_portal_url", portalUrl);
+        localStorage.setItem("app_ciam_base_url", baseUrl);
 
-        if (userRole === "CRM_MANAGER") {
+        if (postRedirect && postRedirect.startsWith("/backoffice/")) {
+          router.replace(postRedirect);
+        } else if (userRole === "CRM_MANAGER") {
           router.replace("/backoffice/crm");
         } else if (userRole === "IMAGE_EDITOR") {
           router.replace("/backoffice/product-images");

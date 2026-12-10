@@ -85,14 +85,23 @@ let CiamSsoAuthController = class CiamSsoAuthController {
         this.ciamService = ciamService;
         this.auditService = auditService;
     }
-    async ssoLoginRedirect(res) {
-        return res.redirect('/auth/start');
+    async ssoLoginRedirect(res, prompt, reason) {
+        const qs = new URLSearchParams();
+        if (prompt && prompt.trim())
+            qs.set('prompt', prompt.trim());
+        if (reason && reason.trim())
+            qs.set('reason', reason.trim());
+        const queryStr = qs.toString();
+        return res.redirect(`/auth/start${queryStr ? `?${queryStr}` : ''}`);
     }
     async getSsoConfig() {
         return this.ciamService.getSsoConfig();
     }
     async getAuthorizeUrl(body) {
-        return this.ciamService.createAuthorizeUrl(body?.redirect_uri);
+        return this.ciamService.createAuthorizeUrl(body?.redirect_uri, {
+            prompt: body?.prompt,
+            reason: body?.reason,
+        });
     }
     async ssoCallback(body, req, res) {
         const userAgent = req.headers['user-agent'] || null;
@@ -121,8 +130,10 @@ exports.CiamSsoAuthController = CiamSsoAuthController;
 __decorate([
     (0, common_1.Get)(['login', 'start']),
     __param(0, (0, common_1.Res)()),
+    __param(1, (0, common_1.Query)('prompt')),
+    __param(2, (0, common_1.Query)('reason')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object]),
+    __metadata("design:paramtypes", [Object, String, String]),
     __metadata("design:returntype", Promise)
 ], CiamSsoAuthController.prototype, "ssoLoginRedirect", null);
 __decorate([

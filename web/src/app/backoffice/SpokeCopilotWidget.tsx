@@ -6,7 +6,9 @@ import { getApiBaseUrl } from "@/lib/api";
 export default function SpokeCopilotWidget() {
   const [enabled, setEnabled] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
-  const [messages, setMessages] = useState<{ role: string; content: string }[]>([
+  const [messages, setMessages] = useState<
+    { role: string; content: string; tools_used?: string[] }[]
+  >([
     {
       role: "assistant",
       content:
@@ -23,7 +25,10 @@ export default function SpokeCopilotWidget() {
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        setEnabled(Boolean(data?.enabled));
+        const isReady =
+          Boolean(data?.enabled) &&
+          (Boolean(data?.has_api_key) || data?.provider === "ollama");
+        setEnabled(isReady);
       })
       .catch(() => setEnabled(false));
   }, []);
@@ -58,7 +63,13 @@ export default function SpokeCopilotWidget() {
       });
       const data = await res.json();
       if (data?.message) {
-        setMessages((prev) => [...prev, data.message]);
+        setMessages((prev) => [
+          ...prev,
+          {
+            ...data.message,
+            tools_used: Array.isArray(data.tools_used) ? data.tools_used : undefined,
+          },
+        ]);
       } else {
         setMessages((prev) => [
           ...prev,
@@ -115,7 +126,20 @@ export default function SpokeCopilotWidget() {
                     : "bg-slate-800 text-slate-100 max-w-[85%] border border-slate-700/60"
                 }`}
               >
-                {m.content}
+                <div>{m.content}</div>
+                {m.role === "assistant" && m.tools_used && m.tools_used.length > 0 && (
+                  <div className="mt-1.5 pt-1 border-t border-slate-700/60 flex flex-wrap gap-1">
+                    <span className="text-[9px] text-sky-300 font-semibold">Read-Only Tools:</span>
+                    {m.tools_used.map((t) => (
+                      <span
+                        key={t}
+                        className="px-1.5 py-0.5 rounded bg-slate-900/90 text-[9px] text-slate-300 font-mono"
+                      >
+                        {t}
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             ))}
             {loading && (

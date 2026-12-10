@@ -3,6 +3,7 @@
 import React, { useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { getApiBaseUrl } from "@/lib/api";
+import SystemBlueprintTab from "./SystemBlueprintTab";
 
 interface SettingInfo {
   value: string;
@@ -17,6 +18,7 @@ type SettingsTab =
   | "EMAIL"
   | "TELEGRAM"
   | "SAP"
+  | "BLUEPRINT"
   | "DANGER";
 
 export default function SettingsAdminPage() {
@@ -684,6 +686,7 @@ export default function SettingsAdminPage() {
           { id: "EMAIL" as SettingsTab, label: "Email OTP (SMTP)", icon: "mail" },
           { id: "TELEGRAM" as SettingsTab, label: "แจ้งเตือน Telegram", icon: "send" },
           { id: "SAP" as SettingsTab, label: "เชื่อมต่อ SAP B1", icon: "database" },
+          { id: "BLUEPRINT" as SettingsTab, label: "System Blueprint", icon: "architecture" },
           { id: "DANGER" as SettingsTab, label: "ล้างข้อมูลระบบ", icon: "gpp_maybe", isDanger: true },
         ].map((tab) => {
           const isActive = activeTab === tab.id;
@@ -1763,7 +1766,7 @@ export default function SettingsAdminPage() {
               <div className="md:w-1/4">
                 <label className="text-xs font-bold text-primary">สถานะ AI Copilot (หลังบ้าน)</label>
                 <p className="text-[10px] text-outline mt-0.5">
-                  หากปิด ปุ่ม Floating Chat ในระบบหลังบ้านจะถูกซ่อน 100%
+                  หากปิด ปุ่ม Floating Chat ในระบบหลังบ้านจะถูกซ่อน 100% (ต้องเปิดใช้งานและมี API Key หรือใช้ Ollama Widget จึงจะแสดง)
                 </p>
               </div>
               <div className="flex-1 grid grid-cols-2 gap-2">
@@ -1938,6 +1941,9 @@ export default function SettingsAdminPage() {
         </div>
         )}
 
+        {/* TAB: SYSTEM BLUEPRINT (ADMIN DOCS-AS-CODE v2.16.0) */}
+        {activeTab === "BLUEPRINT" && isAdmin && <SystemBlueprintTab />}
+
         {/* TAB: DANGER ZONE / CLEAR TEST DATA */}
         {activeTab === "DANGER" && (
         <div className="bg-error/5 rounded-2xl border border-error/20 shadow-sm p-6 space-y-4 animate-fade-in">
@@ -1977,7 +1983,7 @@ export default function SettingsAdminPage() {
       </div>
 
       {/* Footer Save Actions Button */}
-      {activeTab !== "DANGER" && (
+      {activeTab !== "DANGER" && activeTab !== "BLUEPRINT" && (
       <div className="flex justify-end gap-2 pt-4">
         <button
           onClick={handleSaveAllSettings}

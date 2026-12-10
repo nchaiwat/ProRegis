@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { getApiBaseUrl } from '@/lib/api';
 
@@ -16,14 +16,28 @@ export default function BackofficePage() {
   const [isLoading, setIsLoading] = useState(false);
   const [isSsoLoading, setIsSsoLoading] = useState(false);
 
-  // In-App Bot Defense fields (Layer 2 Honeypot & Layer 3 Timing Velocity Guard)
+  // In-App Bot Defense fields (Layer 2 Honeypot & Layer 3 Server-Signed HMAC Timing Guard v2.16.0)
   const [corporateFax, setCorporateFax] = useState("");
   const [securityHoney, setSecurityHoney] = useState("");
-  const [formRenderTs, setFormRenderTs] = useState<number>(0);
+  const [loginChallenge, setLoginChallenge] = useState<string | null>(null);
+  const mountPerfRef = useRef<number>(0);
+
+  const loadLoginChallenge = useCallback(async () => {
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/auth/login-challenge`, {
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setLoginChallenge(data?.challenge_token || null);
+      }
+    } catch {}
+  }, []);
 
   useEffect(() => {
-    setFormRenderTs(Date.now());
-  }, []);
+    mountPerfRef.current = typeof performance !== "undefined" ? performance.now() : 0;
+    loadLoginChallenge();
+  }, [loadLoginChallenge]);
 
   // Central IAM SSO dynamic state
   const [ssoConfig, setSsoConfig] = useState<{
@@ -36,16 +50,24 @@ export default function BackofficePage() {
     break_glass_active: false,
   });
 
-  const handleCiamSso = async () => {
+  const handleCiamSso = async (forcePromptLogin = false) => {
     setIsSsoLoading(true);
     setError("");
     sessionStorage.removeItem("bo_manual_login");
     try {
       const redirectUri = `${window.location.origin}/auth/callback`;
+      const forceReauth =
+        forcePromptLogin ||
+        idleTimeoutNotice ||
+        sessionStorage.getItem("bo_idle_reauth") === "1";
+
       const res = await fetch(`${getApiBaseUrl()}/auth/sso/authorize-url`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ redirect_uri: redirectUri }),
+        body: JSON.stringify({
+          redirect_uri: redirectUri,
+          ...(forceReauth ? { prompt: "login", reason: "idle_timeout" } : {}),
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.authorize_url) {
@@ -81,14 +103,16 @@ export default function BackofficePage() {
         return;
       }
 
-      // 1.5 Check Idle Timeout redirect reason (v2.15.0 Group H)
+      // 1.5 Check Idle Timeout redirect reason (v2.15.0 / v2.17.0 Group H)
       if (params.get("reason") === "idle_timeout") {
         setIdleTimeoutNotice(true);
         suppressAutoSsoForIdle = true;
+        sessionStorage.setItem("bo_idle_reauth", "1");
       }
       const rawRedirect = params.get("redirect_uri");
       if (rawRedirect && rawRedirect.startsWith("/backoffice/")) {
         setRedirectUriParam(rawRedirect);
+        sessionStorage.setItem("bo_post_login_redirect", rawRedirect);
       }
 
       // 2. Check explicit local login bypass vs explicit portal launch
@@ -130,6 +154,8 @@ export default function BackofficePage() {
           });
           if (data.ciam_base_url) {
             const cleanBase = String(data.ciam_base_url).replace(/\/+$/, "");
+            sessionStorage.setItem("bo_ciam_base_url", cleanBase);
+            localStorage.setItem("app_ciam_base_url", cleanBase);
             sessionStorage.setItem("bo_ciam_portal_url", `${cleanBase}/portal`);
             localStorage.setItem("app_ciam_portal_url", `${cleanBase}/portal`);
 
@@ -161,6 +187,10 @@ export default function BackofficePage() {
     setError("");
 
     try {
+      const elapsedMs = mountPerfRef.current
+        ? Math.max(0, Math.round(performance.now() - mountPerfRef.current))
+        : undefined;
+
       const res = await fetch(`${getApiBaseUrl()}/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -170,13 +200,16 @@ export default function BackofficePage() {
           loginMethod,
           corporate_fax: corporateFax || undefined,
           security_honey: securityHoney || undefined,
-          form_render_ts: formRenderTs || undefined,
+          login_challenge: loginChallenge || undefined,
+          client_elapsed_ms: loginChallenge ? undefined : elapsedMs,
         }),
       });
 
       const data = await res.json().catch(() => ({}));
 
       if (res.ok && data.success) {
+        sessionStorage.removeItem("bo_idle_reauth");
+        sessionStorage.removeItem("bo_post_login_redirect");
         // Store JWT token and session metadata
         sessionStorage.setItem("bo_token", data.token);
         sessionStorage.setItem("bo_auth_provider", "local");
@@ -205,6 +238,9 @@ export default function BackofficePage() {
           router.push("/backoffice/generate");
         }
       } else {
+        if (res.headers.get("X-Challenge-Expired") === "1") {
+          await loadLoginChallenge();
+        }
         setError(data?.message || "ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง");
       }
     } catch {
@@ -260,7 +296,7 @@ export default function BackofficePage() {
             <div className="hidden md:block mb-4">
               <button
                 type="button"
-                onClick={handleCiamSso}
+                onClick={() => handleCiamSso()}
                 disabled={isSsoLoading || isLoading}
                 className="w-full py-2.5 px-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs rounded-xl shadow-md flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
               >
@@ -340,7 +376,7 @@ export default function BackofficePage() {
 
             {/* Username */}
             <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-bold text-on-surface-variant uppercase tracking-wider">
+              <label htmlFor="username" className="text-xs font-bold text-on-surface-variant uppercase tracking-wider">
                 Username
               </label>
               <div className="relative">
@@ -348,6 +384,8 @@ export default function BackofficePage() {
                   person
                 </span>
                 <input
+                  id="username"
+                  name="username"
                   type="text"
                   value={username}
                   onChange={(e) => { setUsername(e.target.value); setError(""); }}
@@ -360,7 +398,7 @@ export default function BackofficePage() {
 
             {/* Password */}
             <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-bold text-on-surface-variant uppercase tracking-wider">
+              <label htmlFor="password" className="text-xs font-bold text-on-surface-variant uppercase tracking-wider">
                 Password
               </label>
               <div className="relative">
@@ -368,6 +406,8 @@ export default function BackofficePage() {
                   lock
                 </span>
                 <input
+                  id="password"
+                  name="password"
                   type={showPassword ? "text" : "password"}
                   value={password}
                   onChange={(e) => { setPassword(e.target.value); setError(""); }}
@@ -423,7 +463,7 @@ export default function BackofficePage() {
               </div>
               <button
                 type="button"
-                onClick={handleCiamSso}
+                onClick={() => handleCiamSso()}
                 disabled={isSsoLoading || isLoading}
                 className="w-full py-2.5 px-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-semibold text-xs rounded-xl flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
               >

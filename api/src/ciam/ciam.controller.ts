@@ -75,8 +75,16 @@ export class CiamSsoAuthController {
   ) {}
 
   @Get(['login', 'start'])
-  async ssoLoginRedirect(@Res() res: Response) {
-    return res.redirect('/auth/start');
+  async ssoLoginRedirect(
+    @Res() res: Response,
+    @Query('prompt') prompt?: string,
+    @Query('reason') reason?: string,
+  ) {
+    const qs = new URLSearchParams();
+    if (prompt && prompt.trim()) qs.set('prompt', prompt.trim());
+    if (reason && reason.trim()) qs.set('reason', reason.trim());
+    const queryStr = qs.toString();
+    return res.redirect(`/auth/start${queryStr ? `?${queryStr}` : ''}`);
   }
 
   @Get('config')
@@ -86,8 +94,11 @@ export class CiamSsoAuthController {
 
   @Post('authorize-url')
   @HttpCode(HttpStatus.OK)
-  async getAuthorizeUrl(@Body() body: { redirect_uri: string }) {
-    return this.ciamService.createAuthorizeUrl(body?.redirect_uri);
+  async getAuthorizeUrl(@Body() body: { redirect_uri: string; prompt?: string; reason?: string }) {
+    return this.ciamService.createAuthorizeUrl(body?.redirect_uri, {
+      prompt: body?.prompt,
+      reason: body?.reason,
+    });
   }
 
   @Post('callback')

@@ -13,10 +13,15 @@ const system_setting_entity_1 = require("../backoffice/system-setting.entity");
 const user_entity_1 = require("../users/user.entity");
 const registration_entity_1 = require("../registration/registration.entity");
 const production_order_entity_1 = require("../production-order/production-order.entity");
+const product_metadata_entity_1 = require("../products/product-metadata.entity");
+const transaction_log_entity_1 = require("../audit/transaction-log.entity");
 const users_module_1 = require("../users/users.module");
 const audit_module_1 = require("../audit/audit.module");
 const telegram_module_1 = require("../telegram/telegram.module");
 const ciam_service_1 = require("./ciam.service");
+const ai_tools_service_1 = require("./ai-tools.service");
+const system_blueprint_service_1 = require("./system-blueprint.service");
+const system_blueprint_controller_1 = require("./system-blueprint.controller");
 const ciam_controller_1 = require("./ciam.controller");
 let CiamModule = class CiamModule {
 };
@@ -24,7 +29,14 @@ exports.CiamModule = CiamModule;
 exports.CiamModule = CiamModule = __decorate([
     (0, common_1.Module)({
         imports: [
-            typeorm_1.TypeOrmModule.forFeature([system_setting_entity_1.SystemSetting, user_entity_1.User, registration_entity_1.Registration, production_order_entity_1.ProductionOrder]),
+            typeorm_1.TypeOrmModule.forFeature([
+                system_setting_entity_1.SystemSetting,
+                user_entity_1.User,
+                registration_entity_1.Registration,
+                production_order_entity_1.ProductionOrder,
+                product_metadata_entity_1.ProductMetadata,
+                transaction_log_entity_1.TransactionLog,
+            ]),
             users_module_1.UsersModule,
             audit_module_1.AuditModule,
             telegram_module_1.TelegramModule,
@@ -35,9 +47,10 @@ exports.CiamModule = CiamModule = __decorate([
             ciam_controller_1.CiamDirectoryController,
             ciam_controller_1.CiamAgentController,
             ciam_controller_1.AiCopilotController,
+            system_blueprint_controller_1.SystemBlueprintController,
         ],
-        providers: [ciam_service_1.CiamService],
-        exports: [ciam_service_1.CiamService],
+        providers: [ciam_service_1.CiamService, ai_tools_service_1.AiToolsService, system_blueprint_service_1.SystemBlueprintService],
+        exports: [ciam_service_1.CiamService, ai_tools_service_1.AiToolsService, system_blueprint_service_1.SystemBlueprintService],
     })
 ], CiamModule);
 //# sourceMappingURL=ciam.module.js.map

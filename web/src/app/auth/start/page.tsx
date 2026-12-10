@@ -16,10 +16,25 @@ export default function SsoStartPage() {
     const initiateBounce = async () => {
       try {
         const redirectUri = `${window.location.origin}/auth/callback`;
+        const params = new URLSearchParams(window.location.search);
+        const promptParam = params.get("prompt");
+        const reasonParam = params.get("reason");
+        const idleReauthFlag = sessionStorage.getItem("bo_idle_reauth") === "1";
+        const forcePromptLogin =
+          promptParam === "login" || reasonParam === "idle_timeout" || idleReauthFlag;
+
         const res = await fetch(`${getApiBaseUrl()}/auth/sso/authorize-url`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ redirect_uri: redirectUri }),
+          body: JSON.stringify({
+            redirect_uri: redirectUri,
+            ...(forcePromptLogin
+              ? {
+                  prompt: promptParam || "login",
+                  reason: reasonParam || "idle_timeout",
+                }
+              : {}),
+          }),
         });
 
         const data = await res.json().catch(() => ({}));

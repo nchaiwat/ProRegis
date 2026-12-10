@@ -70,6 +70,10 @@ let AuthController = class AuthController {
         const row = await this.systemSettingRepo.findOne({ where: { key } });
         return row && row.value ? row.value : fallback;
     }
+    getLoginChallenge(res) {
+        res.setHeader('Cache-Control', 'no-store');
+        return (0, bot_defense_1.createLoginChallenge)();
+    }
     async login(body, req, res) {
         const userAgent = req.headers['user-agent'] || null;
         const { clientIp } = (0, bot_defense_1.evaluateBotDefense)(req, body, res, async (action, ip, details) => {
@@ -325,6 +329,13 @@ let AuthController = class AuthController {
 };
 exports.AuthController = AuthController;
 __decorate([
+    (0, common_1.Get)('login-challenge'),
+    __param(0, (0, common_1.Res)({ passthrough: true })),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object]),
+    __metadata("design:returntype", void 0)
+], AuthController.prototype, "getLoginChallenge", null);
+__decorate([
     (0, common_1.Post)('login'),
     __param(0, (0, common_1.Body)()),
     __param(1, (0, common_1.Req)()),
@@ -360,7 +371,7 @@ __decorate([
     __metadata("design:returntype", Promise)
 ], AuthController.prototype, "logout", null);
 exports.AuthController = AuthController = __decorate([
-    (0, common_1.Controller)(['auth', 'api/auth']),
+    (0, common_1.Controller)(['auth', 'api/auth', 'v1/auth', 'api/v1/auth']),
     __param(2, (0, typeorm_1.InjectRepository)(system_setting_entity_1.SystemSetting)),
     __metadata("design:paramtypes", [users_service_1.UsersService,
         audit_service_1.AuditService,

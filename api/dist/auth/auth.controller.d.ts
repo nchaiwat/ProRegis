@@ -9,6 +9,11 @@ export declare class AuthController {
     private readonly systemSettingRepo;
     constructor(usersService: UsersService, auditService: AuditService, systemSettingRepo: Repository<SystemSetting>);
     private getDynamicSetting;
+    getLoginChallenge(res: Response): {
+        challenge_token: string;
+        server_ts_ms: number;
+        min_elapsed_ms: number;
+    };
     login(body: {
         username: string;
         passwordPlain: string;
@@ -16,6 +21,8 @@ export declare class AuthController {
         corporate_fax?: string;
         security_honey?: string;
         form_render_ts?: number;
+        login_challenge?: string;
+        client_elapsed_ms?: number;
     }, req: Request, res: Response): Promise<{
         success: boolean;
         token: string;

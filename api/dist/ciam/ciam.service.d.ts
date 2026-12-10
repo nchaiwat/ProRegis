@@ -7,9 +7,10 @@ import { ProductionOrder } from '../production-order/production-order.entity';
 import { UsersService } from '../users/users.service';
 import { AuditService } from '../audit/audit.service';
 import { TelegramService } from '../telegram/telegram.service';
-export declare const CIAM_FRAMEWORK_VERSION = "2.15.0";
-export declare const ZERO_TRAINING_PRIVACY_HEADERS: Record<string, string>;
-export declare function sanitizeContextForPrivacy(text: string): string;
+import { ZERO_TRAINING_PRIVACY_HEADERS, sanitizeContextForPrivacy } from './privacy-dlp';
+import { AiToolsService } from './ai-tools.service';
+export { ZERO_TRAINING_PRIVACY_HEADERS, sanitizeContextForPrivacy };
+export declare const CIAM_FRAMEWORK_VERSION = "2.17.0";
 export declare const ALLOWED_CIAM_IPS: Set<string>;
 export interface CommandResultItem {
     command_id: string;
@@ -26,6 +27,7 @@ export declare class CiamService implements OnModuleInit, OnModuleDestroy {
     private readonly usersService;
     private readonly auditService;
     private readonly telegramService;
+    private readonly aiToolsService?;
     private readonly logger;
     private settingsCache;
     private pkceStore;
@@ -34,7 +36,7 @@ export declare class CiamService implements OnModuleInit, OnModuleDestroy {
     private forceFullSyncNext;
     private heartbeatCycleCount;
     private lastHeartbeatStatus;
-    constructor(systemSettingRepo: Repository<SystemSetting>, userRepo: Repository<User>, registrationRepo: Repository<Registration>, productionOrderRepo: Repository<ProductionOrder>, usersService: UsersService, auditService: AuditService, telegramService: TelegramService);
+    constructor(systemSettingRepo: Repository<SystemSetting>, userRepo: Repository<User>, registrationRepo: Repository<Registration>, productionOrderRepo: Repository<ProductionOrder>, usersService: UsersService, auditService: AuditService, telegramService: TelegramService, aiToolsService?: AiToolsService | undefined);
     onModuleInit(): Promise<void>;
     onModuleDestroy(): void;
     private seedCiamAndAiSettings;
@@ -136,7 +138,10 @@ export declare class CiamService implements OnModuleInit, OnModuleDestroy {
     }>;
     private base64UrlEncode;
     private cleanupExpiredPkce;
-    createAuthorizeUrl(redirectUri: string): Promise<{
+    createAuthorizeUrl(redirectUri: string, options?: {
+        prompt?: string;
+        reason?: string;
+    }): Promise<{
         authorize_url: string;
         code_verifier: string;
         state: string;
@@ -304,7 +309,14 @@ export declare class CiamService implements OnModuleInit, OnModuleDestroy {
     }>, currentUser?: any): Promise<{
         message: {
             role: string;
+            content: string;
+        };
+        tools_used?: undefined;
+    } | {
+        message: {
+            role: string;
             content: any;
         };
+        tools_used: string[];
     }>;
 }

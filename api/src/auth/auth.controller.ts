@@ -1,4 +1,4 @@
-import { Controller, Post, Body, Req, Res, HttpCode, HttpStatus, UnauthorizedException, BadRequestException, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Req, Res, HttpCode, HttpStatus, UnauthorizedException, BadRequestException, UseGuards } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { UsersService, isPasswordExpired, validatePasswordComplexity } from '../users/users.service';
@@ -13,12 +13,12 @@ import {
   clearUserSessionActivity,
   getIdleTimeoutMinutes,
 } from './jwt-auth.guard';
-import { evaluateBotDefense, resolveClientIp } from './bot-defense';
+import { evaluateBotDefense, resolveClientIp, createLoginChallenge } from './bot-defense';
 import * as bcrypt from 'bcryptjs';
 import * as jwt from 'jsonwebtoken';
 import type { Request, Response } from 'express';
 
-@Controller(['auth', 'api/auth'])
+@Controller(['auth', 'api/auth', 'v1/auth', 'api/v1/auth'])
 export class AuthController {
   constructor(
     private readonly usersService: UsersService,
@@ -32,6 +32,12 @@ export class AuthController {
     return row && row.value ? row.value : fallback;
   }
 
+  @Get('login-challenge')
+  getLoginChallenge(@Res({ passthrough: true }) res: Response) {
+    res.setHeader('Cache-Control', 'no-store');
+    return createLoginChallenge();
+  }
+
   @Post('login')
   async login(
     @Body()
@@ -42,6 +48,8 @@ export class AuthController {
       corporate_fax?: string;
       security_honey?: string;
       form_render_ts?: number;
+      login_challenge?: string;
+      client_elapsed_ms?: number;
     },
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,

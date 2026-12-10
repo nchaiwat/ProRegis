@@ -46,8 +46,7 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 };
 var CiamService_1;
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.CiamService = exports.ALLOWED_CIAM_IPS = exports.ZERO_TRAINING_PRIVACY_HEADERS = exports.CIAM_FRAMEWORK_VERSION = void 0;
-exports.sanitizeContextForPrivacy = sanitizeContextForPrivacy;
+exports.CiamService = exports.ALLOWED_CIAM_IPS = exports.CIAM_FRAMEWORK_VERSION = exports.sanitizeContextForPrivacy = exports.ZERO_TRAINING_PRIVACY_HEADERS = void 0;
 const common_1 = require("@nestjs/common");
 const typeorm_1 = require("@nestjs/typeorm");
 const typeorm_2 = require("typeorm");
@@ -62,31 +61,17 @@ const jwt_auth_guard_1 = require("../auth/jwt-auth.guard");
 const crypto = __importStar(require("crypto"));
 const bcrypt = __importStar(require("bcryptjs"));
 const jwt = __importStar(require("jsonwebtoken"));
+const privacy_dlp_1 = require("./privacy-dlp");
+Object.defineProperty(exports, "ZERO_TRAINING_PRIVACY_HEADERS", { enumerable: true, get: function () { return privacy_dlp_1.ZERO_TRAINING_PRIVACY_HEADERS; } });
+Object.defineProperty(exports, "sanitizeContextForPrivacy", { enumerable: true, get: function () { return privacy_dlp_1.sanitizeContextForPrivacy; } });
+const ai_tools_service_1 = require("./ai-tools.service");
 const PROTECTED_ADMIN_ACCOUNTS = new Set([
     'admin',
     'superadmin',
     'emergency_admin',
     'local_admin',
 ]);
-exports.CIAM_FRAMEWORK_VERSION = '2.15.0';
-exports.ZERO_TRAINING_PRIVACY_HEADERS = {
-    'Cache-Control': 'no-store, no-cache, must-revalidate, private',
-    Pragma: 'no-cache',
-    'X-Data-Retention': 'none',
-    'X-No-Model-Training': 'true',
-    'X-OpenAI-Data-Usage-Opt-Out': 'true',
-    'X-Enterprise-Data-Sovereignty': 'Window-Asia-Internal-Only-No-Training',
-};
-function sanitizeContextForPrivacy(text) {
-    if (!text)
-        return '';
-    let sanitized = String(text);
-    sanitized = sanitized.replace(/sec_[A-Za-z0-9_]{6,}/g, '[REDACTED_SECRET_KEY]');
-    sanitized = sanitized.replace(/AIza[0-9A-Za-z\-_]{20,}/g, '[REDACTED_GOOGLE_API_KEY]');
-    sanitized = sanitized.replace(/sk-[A-Za-z0-9\-_]{16,}/g, '[REDACTED_OPENAI_API_KEY]');
-    sanitized = sanitized.replace(/("(?:hashed_password|password|passwordHash|client_secret|api_key|private_key|m2m_key)"\s*:\s*)"[^"]*"/gi, '$1"[REDACTED_BY_DLP]"');
-    return sanitized;
-}
+exports.CIAM_FRAMEWORK_VERSION = '2.17.0';
 exports.ALLOWED_CIAM_IPS = new Set([
     '157.173.219.153',
     '127.0.0.1',
@@ -104,6 +89,7 @@ let CiamService = CiamService_1 = class CiamService {
     usersService;
     auditService;
     telegramService;
+    aiToolsService;
     logger = new common_1.Logger(CiamService_1.name);
     settingsCache = new Map();
     pkceStore = new Map();
@@ -117,7 +103,7 @@ let CiamService = CiamService_1 = class CiamService {
         serverTime: null,
         message: 'รอการซิงก์รอบแรก',
     };
-    constructor(systemSettingRepo, userRepo, registrationRepo, productionOrderRepo, usersService, auditService, telegramService) {
+    constructor(systemSettingRepo, userRepo, registrationRepo, productionOrderRepo, usersService, auditService, telegramService, aiToolsService) {
         this.systemSettingRepo = systemSettingRepo;
         this.userRepo = userRepo;
         this.registrationRepo = registrationRepo;
@@ -125,6 +111,7 @@ let CiamService = CiamService_1 = class CiamService {
         this.usersService = usersService;
         this.auditService = auditService;
         this.telegramService = telegramService;
+        this.aiToolsService = aiToolsService;
     }
     async onModuleInit() {
         (0, jwt_auth_guard_1.setIdleTimeoutAuditHandler)(async ({ username, ipAddress, idleMinutes }) => {
@@ -628,7 +615,7 @@ let CiamService = CiamService_1 = class CiamService {
             }
         }
     }
-    async createAuthorizeUrl(redirectUri) {
+    async createAuthorizeUrl(redirectUri, options) {
         const ssoEnabled = (await this.getSetting('ciam_sso_enabled', 'true')).toLowerCase() === 'true';
         const breakGlassActive = (await this.getSetting('ciam_break_glass_active', 'false')).toLowerCase() === 'true';
         if (!ssoEnabled || breakGlassActive) {
@@ -650,6 +637,12 @@ let CiamService = CiamService_1 = class CiamService {
             code_challenge: codeChallenge,
             code_challenge_method: 'S256',
         });
+        if (options?.prompt && options.prompt.trim()) {
+            params.set('prompt', options.prompt.trim());
+        }
+        if (options?.reason && options.reason.trim()) {
+            params.set('reason', options.reason.trim());
+        }
         return {
             authorize_url: `${baseUrl}/oauth/authorize?${params.toString()}`,
             code_verifier: codeVerifier,
@@ -1209,7 +1202,7 @@ let CiamService = CiamService_1 = class CiamService {
         const payload = {
             app_code: 'proregis',
             status: 'HEALTHY',
-            app_version: '2.15.0',
+            app_version: '2.17.0',
             framework_version: exports.CIAM_FRAMEWORK_VERSION,
             sync_type: isFullSync ? 'FULL_SYNC' : 'HEARTBEAT',
             command_results: this.pendingCommandResults,
@@ -1621,7 +1614,7 @@ let CiamService = CiamService_1 = class CiamService {
                 const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
                 const res = await fetch(url, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json', ...exports.ZERO_TRAINING_PRIVACY_HEADERS },
+                    headers: { 'Content-Type': 'application/json', ...privacy_dlp_1.ZERO_TRAINING_PRIVACY_HEADERS },
                     body: JSON.stringify({
                         contents: [{ parts: [{ text: 'ตอบคำว่า OK สั้นๆ' }] }],
                     }),
@@ -1652,7 +1645,7 @@ let CiamService = CiamService_1 = class CiamService {
                     : 'https://api.openai.com/v1/chat/completions';
                 const headers = {
                     'Content-Type': 'application/json',
-                    ...exports.ZERO_TRAINING_PRIVACY_HEADERS,
+                    ...privacy_dlp_1.ZERO_TRAINING_PRIVACY_HEADERS,
                 };
                 if (apiKey)
                     headers.Authorization = `Bearer ${apiKey}`;
@@ -1692,7 +1685,7 @@ let CiamService = CiamService_1 = class CiamService {
                         'Content-Type': 'application/json',
                         'x-api-key': apiKey,
                         'anthropic-version': '2023-06-01',
-                        ...exports.ZERO_TRAINING_PRIVACY_HEADERS,
+                        ...privacy_dlp_1.ZERO_TRAINING_PRIVACY_HEADERS,
                     },
                     body: JSON.stringify({
                         model,
@@ -1787,10 +1780,30 @@ let CiamService = CiamService_1 = class CiamService {
         const allowMcp = (await this.getSetting('ai_allow_mcp_tools', 'true')).toLowerCase() === 'true';
         const sanitizedMessages = (messages || []).map((m) => ({
             role: m.role === 'assistant' ? 'assistant' : 'user',
-            content: sanitizeContextForPrivacy(m.content || ''),
+            content: (0, privacy_dlp_1.sanitizeContextForPrivacy)(m.content || ''),
         }));
         const userQuery = sanitizedMessages[sanitizedMessages.length - 1]?.content || '';
         const ctx = allowMcp ? await this.buildSpokeLiveContext(currentUser) : null;
+        const qrMode = await this.getSetting('QR_CODE_MODE', 'STATIC');
+        const ciamBaseUrl = await this.getSetting('ciam_base_url', 'https://ciam.windowasia.com');
+        const ciamM2mKey = await this.getSetting('ciam_m2m_key', '');
+        const ssoEnabled = (await this.getSetting('ciam_sso_enabled', 'true')).toLowerCase() === 'true';
+        const breakGlassActive = (await this.getSetting('ciam_break_glass_active', 'false')).toLowerCase() === 'true';
+        const scopedTools = this.aiToolsService
+            ? await this.aiToolsService.gatherScopedToolContext(userQuery, currentUser, {
+                allowMcp,
+                ciamBaseUrl,
+                ciamM2mKey,
+                qrMode,
+                ssoEnabled,
+                breakGlassActive,
+            })
+            : {
+                contextText: '',
+                toolsUsed: [],
+                mutationBlocked: (0, ai_tools_service_1.isMutationRequest)(userQuery),
+                structured: {},
+            };
         const contextLines = [];
         if (ctx) {
             contextLines.push(`- บทบาทผู้ใช้ปัจจุบัน (RBAC): ${ctx.role}`);
@@ -1808,17 +1821,21 @@ let CiamService = CiamService_1 = class CiamService {
                 contextLines.push(`- สถานะ Central IAM SSO: ${ctx.ssoEnabled ? 'เปิดใช้งาน' : 'ปิดใช้งาน'} (Break-Glass: ${ctx.breakGlassActive ? 'เปิด' : 'ปิด'})`);
             }
         }
-        const readOnlyGuardInstruction = '\n\n[นโยบายความปลอดภัย: Strict Read-Only / Zero-Mutation]\nคุณทำได้เฉพาะการอ่าน วิเคราะห์ และตอบคำถามตามสิทธิ์ RBAC ของผู้ใช้เท่านั้น ห้ามแก้ไข เพิ่ม ลบ อนุมัติ หรือเปลี่ยนสถานะข้อมูลใดๆ หากผู้ใช้สั่งให้แก้ไขข้อมูล ให้ปฏิเสธอย่างสุภาพและแนะนำให้ดำเนินการผ่านเมนูบนหน้าเว็บด้วยตนเอง';
-        const contextBlock = sanitizeContextForPrivacy((ctx ? `\n\n[ข้อมูลสถานะปัจจุบันของระบบ ProRegis (Spoke MCP Context)]\n${contextLines.join('\n')}` : '') +
+        const readOnlyGuardInstruction = '\n\n[นโยบายความปลอดภัย: Strict Read-Only / Zero-Mutation / Zero-Hallucination]\nคุณทำได้เฉพาะการอ่าน วิเคราะห์ คำนวณ และตอบคำถามตามสิทธิ์ RBAC ของผู้ใช้โดยอ้างอิงจากผลลัพธ์ของ Tools เท่านั้น ห้ามคาดเดาตัวเลขและห้ามแก้ไข เพิ่ม ลบ อนุมัติ หรือเปลี่ยนสถานะข้อมูลใดๆ หากผู้ใช้สั่งให้แก้ไขข้อมูล ให้ปฏิเสธอย่างสุภาพและแนะนำให้ดำเนินการผ่านเมนูบนหน้าเว็บด้วยตนเอง';
+        const toolContextBlock = scopedTools.contextText
+            ? `\n\n[ผลลัพธ์ Read-Only Tools ตามสิทธิ์ RBAC (${scopedTools.toolsUsed.join(', ') || 'baseline'})]\n${scopedTools.contextText}`
+            : '';
+        const contextBlock = (0, privacy_dlp_1.sanitizeContextForPrivacy)((ctx ? `\n\n[ข้อมูลสถานะปัจจุบันของระบบ ProRegis (Spoke MCP Context)]\n${contextLines.join('\n')}` : '') +
+            toolContextBlock +
             readOnlyGuardInstruction);
-        const safeSystemPrompt = sanitizeContextForPrivacy(systemPrompt);
+        const safeSystemPrompt = (0, privacy_dlp_1.sanitizeContextForPrivacy)(systemPrompt);
         if (apiKey || provider === 'ollama') {
             try {
                 if (provider === 'google') {
                     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
                     const res = await fetch(url, {
                         method: 'POST',
-                        headers: { 'Content-Type': 'application/json', ...exports.ZERO_TRAINING_PRIVACY_HEADERS },
+                        headers: { 'Content-Type': 'application/json', ...privacy_dlp_1.ZERO_TRAINING_PRIVACY_HEADERS },
                         body: JSON.stringify({
                             systemInstruction: {
                                 parts: [{ text: `${safeSystemPrompt}${contextBlock}` }],
@@ -1834,7 +1851,7 @@ let CiamService = CiamService_1 = class CiamService {
                         const data = await res.json();
                         const answer = data?.candidates?.[0]?.content?.parts?.[0]?.text ||
                             'ไม่สามารถประมวลผลคำตอบได้ในขณะนี้';
-                        return { message: { role: 'assistant', content: answer } };
+                        return { message: { role: 'assistant', content: answer }, tools_used: scopedTools.toolsUsed };
                     }
                 }
                 else if (provider === 'openai' || provider === 'custom' || provider === 'ollama') {
@@ -1843,7 +1860,7 @@ let CiamService = CiamService_1 = class CiamService {
                         : 'https://api.openai.com/v1/chat/completions';
                     const headers = {
                         'Content-Type': 'application/json',
-                        ...exports.ZERO_TRAINING_PRIVACY_HEADERS,
+                        ...privacy_dlp_1.ZERO_TRAINING_PRIVACY_HEADERS,
                     };
                     if (apiKey)
                         headers.Authorization = `Bearer ${apiKey}`;
@@ -1866,7 +1883,7 @@ let CiamService = CiamService_1 = class CiamService {
                     if (res.ok) {
                         const data = await res.json();
                         const answer = data?.choices?.[0]?.message?.content || 'ไม่สามารถประมวลผลคำตอบได้';
-                        return { message: { role: 'assistant', content: answer } };
+                        return { message: { role: 'assistant', content: answer }, tools_used: scopedTools.toolsUsed };
                     }
                 }
                 else if (provider === 'anthropic') {
@@ -1876,7 +1893,7 @@ let CiamService = CiamService_1 = class CiamService {
                             'Content-Type': 'application/json',
                             'x-api-key': apiKey,
                             'anthropic-version': '2023-06-01',
-                            ...exports.ZERO_TRAINING_PRIVACY_HEADERS,
+                            ...privacy_dlp_1.ZERO_TRAINING_PRIVACY_HEADERS,
                         },
                         body: JSON.stringify({
                             model,
@@ -1892,7 +1909,7 @@ let CiamService = CiamService_1 = class CiamService {
                     if (res.ok) {
                         const data = await res.json();
                         const answer = data?.content?.[0]?.text || 'ไม่สามารถประมวลผลคำตอบได้';
-                        return { message: { role: 'assistant', content: answer } };
+                        return { message: { role: 'assistant', content: answer }, tools_used: scopedTools.toolsUsed };
                     }
                 }
             }
@@ -1902,9 +1919,29 @@ let CiamService = CiamService_1 = class CiamService {
         }
         const live = ctx || (await this.buildSpokeLiveContext(currentUser));
         const q = userQuery.toLowerCase();
-        if (q.includes('ลงทะเบียน') || q.includes('รับประกัน') || q.includes('สถิติ') || q.includes('กี่ชิ้น') || q.includes('ยอด')) {
+        const mutationNotice = scopedTools.mutationBlocked
+            ? '⚠️ **นโยบายความปลอดภัย Read-Only:** AI Copilot ไม่สามารถแก้ไข เพิ่ม ลบ หรือระงับสิทธิ์ข้อมูลโดยตรงได้ กรุณาดำเนินการผ่านเมนูบนหน้าเว็บ Backoffice ด้วยตนเอง (แสดงข้อมูลปัจจุบันเพื่อประกอบการตรวจสอบด้านล่าง)\n\n'
+            : '';
+        if (scopedTools.structured.doc_lookup) {
+            const d = scopedTools.structured.doc_lookup;
+            return {
+                message: {
+                    role: 'assistant',
+                    content: `${mutationNotice}🔎 **ข้อมูลใบสั่งผลิต DocNum \`${d.doc_num}\` (${live.role})**\n• พบในฐานข้อมูลใบสั่งผลิต: **${d.found_in_production_orders ? 'พบ' : 'ไม่พบ'}**\n• รหัสสินค้า: **${d.item_code || '-'}** (${d.item_name || '-'})\n• จำนวนแผนผลิต / ผลิตเสร็จ: **${d.planned_qty ?? '-'} / ${d.completed_qty ?? '-'}**\n• ยอดลงทะเบียนรับประกันสะสมใน Lot นี้: **${d.registered_units_count} รายการ**`,
+                },
+                tools_used: scopedTools.toolsUsed,
+            };
+        }
+        if (q.includes('ลงทะเบียน') || q.includes('รับประกัน') || q.includes('สถิติ') || q.includes('กี่ชิ้น') || q.includes('ยอด') || q.includes('จังหวัด')) {
+            const wo = scopedTools.structured.warranty_overview;
+            const topProv = wo?.top_provinces?.length > 0
+                ? `\n• จังหวัดยอดนิยม 3 อันดับแรก: ${wo.top_provinces
+                    .slice(0, 3)
+                    .map((p) => `${p.province} (${p.count})`)
+                    .join(', ')}`
+                : '';
             const regLine = live.totalRegistrations !== undefined
-                ? `\n• รายการลงทะเบียนรับประกันสะสม: **${live.totalRegistrations} รายการ**`
+                ? `\n• รายการลงทะเบียนรับประกันสะสม: **${live.totalRegistrations} รายการ**${wo ? ` (7 วันล่าสุด ${wo.last_7_days}, 30 วันล่าสุด ${wo.last_30_days})` : ''}${topProv}`
                 : '';
             const poLine = live.totalProductionOrders !== undefined
                 ? `\n• จำนวนใบสั่งผลิต (Production Orders): **${live.totalProductionOrders} รายการ**`
@@ -1912,17 +1949,23 @@ let CiamService = CiamService_1 = class CiamService {
             return {
                 message: {
                     role: 'assistant',
-                    content: `📊 **สรุปข้อมูลตามสิทธิ์ (${live.role}) — ProRegis Local Assistant**${regLine}${poLine}\n• โหมด QR Code ปัจจุบัน: **${live.qrMode}**`,
+                    content: `${mutationNotice}📊 **สรุปข้อมูลตามสิทธิ์ (${live.role}) — ProRegis Local Assistant**${regLine}${poLine}\n• โหมด QR Code ปัจจุบัน: **${live.qrMode}**`,
                 },
+                tools_used: scopedTools.toolsUsed,
             };
         }
         if ((q.includes('ผู้ใช้') || q.includes('admin') || q.includes('บัญชี') || q.includes('sso') || q.includes('ciam')) &&
             live.role === user_entity_1.UserRole.SYSTEM_ADMIN) {
+            const sec = scopedTools.structured.user_security_summary;
+            const rotLine = sec
+                ? `\n• บัญชี Local ที่ต้องเปลี่ยนรหัสผ่าน (90 วัน): **${sec.local_users_requiring_password_rotation} บัญชี**`
+                : '';
             return {
                 message: {
                     role: 'assistant',
-                    content: `🛡️ **สถานะบัญชีผู้ดูแลระบบ & Central IAM (ProRegis Local Assistant)**\n• บัญชีผู้ดูแลในระบบทั้งหมด: **${live.totalUsers} บัญชี** (เปิดใช้งาน ${live.activeUsers} บัญชี)\n• Central IAM SSO: **${live.ssoEnabled ? 'เปิดใช้งาน (Enabled)' : 'ปิดใช้งาน (Disabled)'}**\n• โหมดฉุกเฉิน Break-Glass: **${live.breakGlassActive ? '⚠️ เปิดใช้งาน' : 'ปกติ (ปิด)'}**`,
+                    content: `${mutationNotice}🛡️ **สถานะบัญชีผู้ดูแลระบบ & Central IAM (ProRegis Local Assistant)**\n• บัญชีผู้ดูแลในระบบทั้งหมด: **${live.totalUsers} บัญชี** (เปิดใช้งาน ${live.activeUsers} บัญชี)${rotLine}\n• Central IAM SSO: **${live.ssoEnabled ? 'เปิดใช้งาน (Enabled)' : 'ปิดใช้งาน (Disabled)'}**\n• โหมดฉุกเฉิน Break-Glass: **${live.breakGlassActive ? '⚠️ เปิดใช้งาน' : 'ปกติ (ปิด)'}**`,
                 },
+                tools_used: scopedTools.toolsUsed,
             };
         }
         const overviewLines = [`• โหมด QR Code: **${live.qrMode}**`];
@@ -1938,8 +1981,9 @@ let CiamService = CiamService_1 = class CiamService {
         return {
             message: {
                 role: 'assistant',
-                content: `🤖 **(ProRegis Local Assistant)**: ได้รับข้อความ *"${userQuery}"* เรียบร้อยแล้ว\n\n**ข้อมูลภาพรวมระบบตามสิทธิ์ (${live.role}):**\n${overviewLines.join('\n')}\n\n*(หมายเหตุ: กรุณาตั้งค่า AI API Key ในหน้า System Settings หากต้องการวิเคราะห์ภาษาธรรมชาติแบบเต็มรูปแบบ)*`,
+                content: `${mutationNotice}🤖 **(ProRegis Local Assistant)**: ได้รับข้อความ *"${userQuery}"* เรียบร้อยแล้ว\n\n**ข้อมูลภาพรวมระบบตามสิทธิ์ (${live.role}):**\n${overviewLines.join('\n')}\n\n*(หมายเหตุ: กรุณาตั้งค่า AI API Key ในหน้า System Settings หากต้องการวิเคราะห์ภาษาธรรมชาติแบบเต็มรูปแบบ)*`,
             },
+            tools_used: scopedTools.toolsUsed,
         };
     }
 };
@@ -1950,12 +1994,14 @@ exports.CiamService = CiamService = CiamService_1 = __decorate([
     __param(1, (0, typeorm_1.InjectRepository)(user_entity_1.User)),
     __param(2, (0, typeorm_1.InjectRepository)(registration_entity_1.Registration)),
     __param(3, (0, typeorm_1.InjectRepository)(production_order_entity_1.ProductionOrder)),
+    __param(7, (0, common_1.Optional)()),
     __metadata("design:paramtypes", [typeorm_2.Repository,
         typeorm_2.Repository,
         typeorm_2.Repository,
         typeorm_2.Repository,
         users_service_1.UsersService,
         audit_service_1.AuditService,
-        telegram_service_1.TelegramService])
+        telegram_service_1.TelegramService,
+        ai_tools_service_1.AiToolsService])
 ], CiamService);
 //# sourceMappingURL=ciam.service.js.map

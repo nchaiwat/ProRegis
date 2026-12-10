@@ -74,7 +74,7 @@ export declare class CiamSsoAuthController {
     private readonly ciamService;
     private readonly auditService;
     constructor(ciamService: CiamService, auditService: AuditService);
-    ssoLoginRedirect(res: Response): Promise<void>;
+    ssoLoginRedirect(res: Response, prompt?: string, reason?: string): Promise<void>;
     getSsoConfig(): Promise<{
         sso_enabled: boolean;
         break_glass_active: boolean;
@@ -89,6 +89,8 @@ export declare class CiamSsoAuthController {
     }>;
     getAuthorizeUrl(body: {
         redirect_uri: string;
+        prompt?: string;
+        reason?: string;
     }): Promise<{
         authorize_url: string;
         code_verifier: string;
@@ -252,8 +254,15 @@ export declare class AiCopilotController {
     }, req: Request): Promise<{
         message: {
             role: string;
+            content: string;
+        };
+        tools_used?: undefined;
+    } | {
+        message: {
+            role: string;
             content: any;
         };
+        tools_used: string[];
     }>;
     getTransactionLogs(limit?: string): Promise<{
         logs: import("../audit/transaction-log.entity").TransactionLog[];

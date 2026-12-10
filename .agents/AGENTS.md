@@ -271,5 +271,13 @@ SMS_API_SECRET=4bu6uRdNlUKq10ZI
    - เมื่อกด Logoff จาก SSO ระบบจะพากลับไปยัง `https://ciam.windowasia.com/portal`
    - หากต้องการเข้าหน้า Login ด้วยรหัสผ่าน Local ตรงๆ ให้ใช้ `/backoffice?local=1`
 3. **Default Role เมื่อ Auto-Provision:** กำหนดสิทธิ์เริ่มต้นน้อยที่สุดคือ `IMAGE_EDITOR` (ปรับเปลี่ยนได้ใน `/backoffice/settings` แท็บ `Central IAM (SSO)`)
-4. **System Settings 8 Tabs (`/backoffice/settings`):** แยกเป็น `GENERAL`, `CIAM`, `AI`, `SMS`, `EMAIL`, `TELEGRAM`, `SAP`, และ `DANGER`
+4. **System Settings 9 Tabs (`/backoffice/settings`):** แยกเป็น `GENERAL`, `CIAM`, `AI`, `SMS`, `EMAIL`, `TELEGRAM`, `SAP`, `BLUEPRINT`, และ `DANGER`
+
+---
+
+## 12. Mandatory In-App System Blueprint & AI Docs-as-Code (No Doc, No Done)
+
+1. **Session Startup:** ก่อนแก้ไขโค้ดต้องอ่าน `docs/blueprint/*.md` ทั้ง 5 ไฟล์ร่วมกับ `HANDOFF.md` และ `MEMORY.md`
+2. **No Doc, No Done:** ทุกครั้งที่มีการเพิ่ม/แก้ไข API Route, Database Entity, Service, หรือ Business Flow ต้องอัปเดต `docs/blueprint/*.md` ให้ตรงกับโค้ดจริง 100% ก่อน `git commit`
+3. **Zero-Secrets Rule:** ห้ามใส่รหัสผ่าน, Token, หรือ Secret Key จริงลงใน `docs/blueprint/*.md` โดยเด็ดขาด
 

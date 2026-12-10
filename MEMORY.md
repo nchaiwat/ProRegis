@@ -30,19 +30,19 @@
 
 ---
 
-## 2. สรุปสถาปัตยกรรม Central IAM Integration (v2.15.0 Standard)
+## 2. สรุปสถาปัตยกรรม Central IAM Integration (v2.17.0 Standard)
 
-ระบบหลังบ้าน ProRegis เชื่อมต่อกับ **Window Asia Central IAM (`https://ciam.windowasia.com`)** ตามมาตรฐาน **Enterprise Central IAM Integration for Spoke Applications v2.15.0** ครบถ้วน (Mode A Cloud Two-Way พร้อม Hybrid Mode C Heartbeat Worker):
+ระบบหลังบ้าน ProRegis เชื่อมต่อกับ **Window Asia Central IAM (`https://ciam.windowasia.com`)** ตามมาตรฐาน **Enterprise Central IAM Integration for Spoke Applications v2.17.0** ครบถ้วน (Mode A Cloud Two-Way พร้อม Hybrid Mode C Heartbeat Worker และ In-App System Blueprint):
 
-### 2.1 มาตรฐาน v2.15.0 ล่าสุด (ครอบคลุม v2.13.0 – v2.15.0)
+### 2.1 มาตรฐาน v2.17.0 ล่าสุด (ครอบคลุม v2.13.0 – v2.17.0)
 1. **One-Way Active Directory Governance:** Central IAM ไม่สร้างบัญชีบน AD โดย AD เป็นแหล่งข้อมูลหลักแบบทางเดียว บัญชีพนักงานที่สร้างบน ProRegis พร้อม `isAdAuth: true` จะถูกจับคู่เข้ากับ AD อัตโนมัติในรอบซิงก์
 2. **Local Account Password Provisioning (`password`, `must_change_password`):** เมื่อ CIAM สร้าง Local Account (`use_ad_auth: false`) แล้วจ่ายสิทธิ์มายัง ProRegis ระบบจะรับรหัสผ่านเริ่มต้นนำไป Hash ด้วย `bcrypt` ลง DB ทันที พร้อมตั้ง `mustChangePassword = true` เพื่อรองรับการ Login ตรงด้วยฟอร์ม Local ควบคู่กับ SSO
-3. **Framework Version Compliance Handshake (`framework_version: "2.15.0"`):** ส่งเวอร์ชันกำกับใน `GET /api/v1/directory/accounts` (พร้อม Header `X-CIAM-Framework-Version: 2.15.0`), `GET /api/auth/sso/config`, และ `POST /api/v1/agent/heartbeat`
+3. **Framework Version Compliance Handshake (`framework_version: "2.17.0"`):** ส่งเวอร์ชันกำกับใน `GET /api/v1/directory/accounts` (พร้อม Header `X-CIAM-Framework-Version: 2.17.0`), `GET /api/auth/sso/config`, และ `POST /api/v1/agent/heartbeat`
 4. **Directory Route Aliases & Fallbacks:** รองรับทั้ง `/api/v1/directory/accounts` และ `/api/directory/accounts`
 5. **Corporate IP Whitelist & Header Extraction Guard:** ตรวจสอบ IP Whitelist (`157.173.219.153` CIAM VPS ฯลฯ) โดยอ่าน Header ตามลำดับ: `x-ciam-origin-ip` &rarr; `x-origin-ip` &rarr; `cf-connecting-ip` &rarr; `x-forwarded-for`
-6. **Configurable Per-App Idle Session Timeout (Group H - v2.15.0):** จัดเก็บ `ciam_idle_timeout_minutes` (default `30` นาที, กำหนดค่าอิสระรายแอปได้ทั้งจาก Settings และ CIAM Heartbeat) และ `ciam_idle_warning_seconds` (default `60` วินาที) พร้อม Frontend Hook/Modal นับถอยหลัง + ซิงก์ข้ามแท็บ และ Backend Sliding Inactivity Guard ใน `JwtAuthGuard` (ส่ง `X-Session-Expired: idle_timeout` + `HTTP 401`)
-7. **Mandatory Audit Trail Transaction IP Logging (v2.15.0):** ตาราง `transaction_logs` บังคับคอลัมน์ `ip_address VARCHAR(50) NOT NULL DEFAULT '127.0.0.1 (SYSTEM)'` พร้อม Index `idx_trans_logs_ip` บันทึก Client IP จริงหรือ `'127.0.0.1 (SYSTEM)'` ในทุก Event (`SSO-01`..`04`, `BG-01`..`02`, `CFG-01`, `TO-01`)
-8. **AI Copilot DLP & Bot Defense Hardening:** แนบ Zero-Training Privacy Headers + `store: false` + `sanitizeContextForPrivacy()` + RBAC Context Filtering ใน AI Copilot และเสริม `Retry-After` Header + Audit Log (`IP_RATE_LIMITED`, `BOT_HONEYPOT_DETECTED`, `BOT_TIMING_VIOLATION`) ใน Bot Defense
+6. **Zero-Trust Cross-App Idle Session Timeout & Coordinated SSO Logout (Group H - v2.17.0):** จัดเก็บ `ciam_idle_timeout_minutes` (default `30` นาที) และ `ciam_idle_warning_seconds` (default `60` วินาที) พร้อม Frontend Hook/Modal, Global `401 X-Session-Expired: idle_timeout` Interceptor, Coordinated Logout ผ่าน `{ciam_base_url}/api/v1/oauth/logout?full_logout=1&reason=idle_timeout`, และการแนบ `prompt=login&reason=idle_timeout` เมื่อ Re-Login ด้วย SSO
+7. **Clock-Skew-Proof Bot Defense & Mandatory Audit IP (v2.16.0):** Layer 3 ใช้ Server-Signed HMAC Challenge (`GET /api/v1/auth/login-challenge`, >= 350ms, Header `X-Challenge-Expired: 1`) พร้อม Password Manager attributes และ `transaction_logs.ip_address VARCHAR(50) NOT NULL DEFAULT '127.0.0.1 (SYSTEM)'`
+8. **AI Copilot Read-Only Tools, MCP SSE & In-App System Blueprint (v2.16.0):** เชื่อม Read-Only Analytics Tools ตาม RBAC + Central IAM MCP SSE + DLP Headers (`store: false`) และแท็บ System Blueprint (`docs/blueprint/*.md` + `GET /api/v1/system/blueprint` + กฎ `No Doc, No Done`)
 
 ### 2.2 การกำหนดสิทธิ์เริ่มต้น (Principle of Least Privilege)
 - เมื่อพนักงานล็อกอินผ่าน SSO ครั้งแรก (JIT Auto-Provisioning) หรือถูกสร้างผ่าน Directory Sync / Reconcile จาก CIAM:
@@ -79,7 +79,7 @@
 - บังคับเปลี่ยนรหัสผ่านทุก 90 วัน สำหรับ Local Accounts บล็อกหน้าจอด้วย `ForcedPasswordChangeModal`
 
 ### 2.7 โครงสร้างหน้า System Settings แบบแยกแท็บ (`/backoffice/settings`)
-หน้าตั้งค่าระบบถูกจัดระเบียบเป็น **8 แท็บหมวดหมู่**:
+หน้าตั้งค่าระบบถูกจัดระเบียบเป็น **9 แท็บหมวดหมู่**:
 1. **ทั่วไป & QR Code (`GENERAL`):** โหมด QR (`STATIC`/`DYNAMIC`), โหมดยืนยันตัวตนลูกค้า (`OTP`/`LINE`), อายุรับประกันเริ่มต้น, ลิงก์ Google Maps
 2. **Central IAM (SSO) (`CIAM`):** สถานะ Online/Offline, ปุ่มทดสอบการเชื่อมต่อ (`test-connection`), ปุ่มซิงก์บัญชีผู้ใช้ทันที (`sync-now`), ตั้งค่า OIDC Client ID/Secret (Masked), Default Group และแผงควบคุมฉุกเฉิน Break-Glass
 3. **AI Copilot (`AI`):** สวิตช์เปิด/ปิด Floating Chat Widget, เลือก Provider (`google`, `openai`, `anthropic`, `ollama`, `custom`), Model, API Key (Masked), System Prompt, MCP Tools Toggle และปุ่มทดสอบ API Key
@@ -87,7 +87,8 @@
 5. **Email SMTP (`EMAIL`):** ตั้งค่าโหมด `TEST`/`LIVE`, SMTP Host/Port/User/Password
 6. **Telegram Alert (`TELEGRAM`):** ตั้งค่า Bot Token, Group Chat ID และปุ่มส่งข้อความทดสอบ
 7. **SAP B1 ERP (`SAP`):** ตั้งค่า Service Layer URL, Company DB, Username/Password
-8. **Danger Zone (`DANGER`):** ล้างข้อมูลประวัติการลงทะเบียนและรีเซ็ตลำดับ QR Code (เฉพาะ `SYSTEM_ADMIN`)
+8. **System Blueprint (`BLUEPRINT`):** เอกสารพิมพ์เขียวระบบ 5 หมวดจาก `docs/blueprint/*.md` พร้อม Mermaid Diagrams, ค้นหา, Export `.md` และพิมพ์/Save PDF (เฉพาะ `SYSTEM_ADMIN`)
+9. **Danger Zone (`DANGER`):** ล้างข้อมูลประวัติการลงทะเบียนและรีเซ็ตลำดับ QR Code (เฉพาะ `SYSTEM_ADMIN`)
 
 ---
 

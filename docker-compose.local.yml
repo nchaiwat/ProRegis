@@ -44,6 +44,8 @@ services:
       - SAP_USERNAME=Chaiwat.N
       - SAP_PASSWORD=Ojmcpnna2!
       - SAP_REJECT_UNAUTHORIZED=false
+    volumes:
+      - ./docs/blueprint:/app/docs/blueprint:ro
     depends_on:
       - postgres
     restart: always

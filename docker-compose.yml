@@ -42,6 +42,8 @@ services:
       - SAP_USERNAME=Chaiwat.N
       - SAP_PASSWORD=Ojmcpnna2!
       - SAP_REJECT_UNAUTHORIZED=false
+    volumes:
+      - ./docs/blueprint:/app/docs/blueprint:ro
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.proregis-api.rule=Host(`proregis.windowasia.com`) && PathPrefix(`/api`)"

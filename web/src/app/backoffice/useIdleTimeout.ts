@@ -8,6 +8,7 @@ interface IdleTimeoutOptions {
   enabled?: boolean;
   idleTimeoutMinutes?: number;
   warningSeconds?: number;
+  ciamBaseUrl?: string;
   onTimeout?: () => void;
   onExtend?: () => Promise<boolean | void> | boolean | void;
 }
@@ -16,6 +17,7 @@ export function useIdleTimeout({
   enabled = true,
   idleTimeoutMinutes = 30,
   warningSeconds = 60,
+  ciamBaseUrl,
   onTimeout,
   onExtend,
 }: IdleTimeoutOptions = {}) {
@@ -131,6 +133,26 @@ export function useIdleTimeout({
         clearInterval(timer);
         if (onTimeoutRef.current) {
           onTimeoutRef.current();
+        } else if (typeof window !== "undefined") {
+          const authProvider =
+            sessionStorage.getItem("bo_auth_provider") ||
+            localStorage.getItem("app_auth_provider");
+          const resolvedBase = (
+            ciamBaseUrl ||
+            sessionStorage.getItem("bo_ciam_base_url") ||
+            localStorage.getItem("app_ciam_base_url") ||
+            ""
+          ).replace(/\/+$/, "");
+          sessionStorage.clear();
+          localStorage.removeItem("app_auth_provider");
+          localStorage.removeItem(CROSS_TAB_ACTIVITY_KEY);
+          const spokeLoginPath = `/backoffice?reason=idle_timeout&redirect_uri=${encodeURIComponent(window.location.pathname)}`;
+          if (authProvider === "sso" && resolvedBase) {
+            const spokeLoginUrl = `${window.location.origin}${spokeLoginPath}`;
+            window.location.href = `${resolvedBase}/api/v1/oauth/logout?full_logout=1&reason=idle_timeout&post_logout_redirect_uri=${encodeURIComponent(spokeLoginUrl)}`;
+          } else {
+            window.location.href = spokeLoginPath;
+          }
         }
       } else if (elapsed >= warningThresholdMs) {
         if (!isWarningRef.current) {
@@ -147,7 +169,7 @@ export function useIdleTimeout({
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [enabled, safeIdleMinutes, effectiveWarningSeconds]);
+  }, [enabled, safeIdleMinutes, effectiveWarningSeconds, ciamBaseUrl]);
 
   return {
     isWarning,

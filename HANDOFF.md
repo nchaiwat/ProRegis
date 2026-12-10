@@ -1,10 +1,10 @@
 # ProRegis — Engineering Handoff Document (HANDOFF.md)
 
-**อัปเดตล่าสุด:** 27 พฤศจิกายน 2026  
-**สถานะระบบ:** Production Ready (Full Compliance with Central IAM Standard Specification v2.15.0)  
-**Latest Feature Commit:** `2e8fa69c` (pushed to `origin/main` — พร้อมให้ USER สั่ง Deploy บน VPS Production)  
+**อัปเดตล่าสุด:** 10 ธันวาคม 2026  
+**สถานะระบบ:** Production Ready (Full Compliance with Central IAM Standard Specification v2.17.0 + AI Read-Only MCP Tools)  
+**Latest Feature Commit:** *(อัปเกรด v2.17.0 — พร้อม Build & Test 100% ก่อน Push)*  
 **สถาปัตยกรรมหลัก (Architecture Mode):** **Mode A: Cloud Two-Way (Full Two-Way Integration)** พร้อมกลไกเสริม **Mode C (Outbound Reverse Heartbeat 120s & Instant Sync)**  
-**ขอบเขตงาน:** ระบบหลังบ้าน (Backoffice) — Enterprise Central IAM Integration (v2.15.0), Configurable Per-App Idle Session Timeout (หมวด H), Mandatory Audit Transaction IP Logging, In-App Bot Defense 3 ชั้น, บังคับเปลี่ยนรหัสผ่านทุก 90 วัน (Local Password Policy), AI Copilot DLP & Zero-Training, True 2-Way Sync & ISO 27001 Audit Logs
+**ขอบเขตงาน:** ระบบหลังบ้าน (Backoffice) — Enterprise Central IAM Integration (v2.17.0), Coordinated SSO Idle Timeout & `prompt=login` (หมวด H), Clock-Skew-Proof HMAC Login Challenge (หมวด F), In-App System Blueprint & Docs-as-Code (หมวด I), In-App AI Copilot Read-Only Tools & CIAM MCP SSE (หมวด E), Mandatory Audit IP Logging, 90-Day Password Rotation (หมวด G)
 
 ---
 
@@ -33,21 +33,23 @@
 
 ---
 
-## 2. สรุปการส่งมอบล่าสุด (Latest Release Summary: v2.15.0)
+## 2. สรุปการส่งมอบล่าสุด (Latest Release Summary: v2.17.0)
 
-การอัปเกรดจากมาตรฐาน Central IAM **v2.13.0 &rarr; v2.15.0** (Commit `2e8fa69c`) ดำเนินการและผ่านการทดสอบบนเครื่อง Local ครบ 100% แล้ว:
-- **Configurable Per-App Idle Session Timeout (หมวด H):**
-  - เพิ่มการตั้งค่า `ciam_idle_timeout_minutes` (default `30` นาที, ปรับอิสระ `1–1440` นาที) และ `ciam_idle_warning_seconds` (default `60` วินาที) ในหน้า Settings (`/backoffice/settings`) รวมถึงซิงก์ค่า `idle_timeout_minutes` อัตโนมัติจาก CIAM Heartbeat
-  - ฝั่ง Frontend: [`useIdleTimeout.ts`](file:///d:/Python/ProRegis/web/src/app/backoffice/useIdleTimeout.ts) (throttled activity listener + cross-tab sync) และ [`IdleTimeoutModal.tsx`](file:///d:/Python/ProRegis/web/src/app/backoffice/IdleTimeoutModal.tsx) แสดงนับถอยหลัง 60 วินาทีพร้อมปุ่ม `"ขยายเวลาใช้งาน"`
-  - ฝั่ง Backend: Sliding Inactivity Guard ใน [`jwt-auth.guard.ts`](file:///d:/Python/ProRegis/api/src/auth/jwt-auth.guard.ts) ส่ง Header `X-Session-Expired: idle_timeout` + `HTTP 401` + บันทึก Audit Event `TO-01` พร้อม Endpoint `POST /auth/session/ping` และ `POST /auth/logout`
-- **Mandatory Audit Trail Transaction IP Logging:**
-  - เพิ่มคอลัมน์ `ip_address VARCHAR(50) NOT NULL DEFAULT '127.0.0.1 (SYSTEM)'` และ Index `idx_trans_logs_ip` ใน `transaction_logs`
-  - เพิ่ม `normalizeAuditIp()` ใน [`audit.service.ts`](file:///d:/Python/ProRegis/api/src/audit/audit.service.ts) บันทึก IP จริง (หรือ `'127.0.0.1 (SYSTEM)'` สำหรับ Background Job) ครบทุก Event พร้อมแสดงคอลัมน์ `IP Address` บนหน้า `/backoffice/logs`
-- **AI Copilot & Bot Defense & Admin Guard Hardening:**
-  - แนบ `ZERO_TRAINING_PRIVACY_HEADERS`, `"store": false`, `sanitizeContextForPrivacy()` (DLP Scrubber), Read-Only Policy Guard และ RBAC Context Filtering ใน [`ciam.service.ts`](file:///d:/Python/ProRegis/api/src/ciam/ciam.service.ts) รวมถึง `JwtAuthGuard` บน `GET /settings/ai`
-  - เสริม [`bot-defense.ts`](file:///d:/Python/ProRegis/api/src/auth/bot-defense.ts): รองรับ `CF-Connecting-IP`, ตัด `::ffff:`, ส่ง Header `Retry-After`, บันทึก Audit Log (`IP_RATE_LIMITED`, `BOT_HONEYPOT_DETECTED`, `BOT_TIMING_VIOLATION`) และติด Layer 1 Rate Limit ที่ `POST /auth/sso/callback`
-  - ป้องกันการระงับสิทธิ์บัญชี `SYSTEM_ADMIN` คนสุดท้ายที่ยัง Active อยู่
-- **Verification Status (Local):** `npm --prefix api run test` (14/14 tests passed), `npm --prefix api run build` (OK), `npm --prefix web run build` (OK, 20 routes) — **รอ USER รัน Deploy บน VPS Production (`cd /var/www/Proregis && git pull origin main && docker compose up -d --build`)**
+การอัปเกรดจากมาตรฐาน Central IAM **v2.15.0 &rarr; v2.17.0** (ครอบคลุม v2.16.0 และ v2.17.0 พร้อม Phase 2 AI Read-Only Tools + MCP SSE) ดำเนินการครบถ้วนแล้ว:
+- **Zero-Trust Cross-App Idle Timeout & Coordinated SSO Logout (หมวด H — v2.17.0):**
+  - เมื่อเกิด Idle Timeout (ทั้งจาก Frontend Countdown, Global Fetch `401 X-Session-Expired: idle_timeout` Interceptor ใน [`layout.tsx`](file:///d:/Python/ProRegis/web/src/app/backoffice/layout.tsx), หรือ [`useIdleTimeout.ts`](file:///d:/Python/ProRegis/web/src/app/backoffice/useIdleTimeout.ts)) ระบบจะบันทึก `TO-01` แล้วนำผู้ใช้ที่ล็อกอินผ่าน SSO ออกผ่าน `{ciam_base_url}/api/v1/oauth/logout?full_logout=1&reason=idle_timeout&post_logout_redirect_uri=...`
+  - หน้า [`backoffice/page.tsx`](file:///d:/Python/ProRegis/web/src/app/backoffice/page.tsx) และ [`auth/start/page.tsx`](file:///d:/Python/ProRegis/web/src/app/auth/start/page.tsx) เมื่อมี `?reason=idle_timeout` หรือ `bo_idle_reauth` จะแนบ `prompt=login&reason=idle_timeout` ไปยัง `POST /auth/sso/authorize-url` เพื่อบังคับกรอกรหัสผ่านใหม่ที่ CIAM เสมอ และพากลับ `redirect_uri` เดิมหลัง Callback สำเร็จ
+  - อัปเดต `CIAM_FRAMEWORK_VERSION` เป็น `'2.17.0'` ใน [`ciam.service.ts`](file:///d:/Python/ProRegis/api/src/ciam/ciam.service.ts) และ [`ciam_agent.py`](file:///d:/Python/ProRegis/ciam_agent.py)
+- **Clock-Skew-Proof Server-Signed HMAC Login Challenge & Password Manager (หมวด F.4/F.5 — v2.16.0):**
+  - เพิ่ม `GET /api/v1/auth/login-challenge` (พร้อม `/auth/login-challenge`) ใน [`auth.controller.ts`](file:///d:/Python/ProRegis/api/src/auth/auth.controller.ts) และ [`bot-defense.ts`](file:///d:/Python/ProRegis/api/src/auth/bot-defense.ts) (`createLoginChallenge`, `verifyLoginChallenge` >= 350ms, Header `X-Challenge-Expired: 1` ใน [`main.ts`](file:///d:/Python/ProRegis/api/src/main.ts), Monotonic `client_elapsed_ms` fallback)
+  - เพิ่ม `id="username" name="username"` และ `id="password" name="password"` บนฟอร์ม Login ใน [`backoffice/page.tsx`](file:///d:/Python/ProRegis/web/src/app/backoffice/page.tsx)
+- **Mandatory In-App System Blueprint & AI Docs-as-Code (หมวด I — v2.16.0):**
+  - สร้างเอกสารพิมพ์เขียว `docs/blueprint/01-architecture.md` ถึง `05-decisions-and-gotchas.md` (Zero Secrets + Mermaid Diagrams) พร้อม [`AGENTS.md`](file:///d:/Python/ProRegis/AGENTS.md) กฎ *"No Doc, No Done"*
+  - เพิ่ม Admin-Only API `GET /api/v1/system/blueprint` และ `/export` ใน [`system-blueprint.controller.ts`](file:///d:/Python/ProRegis/api/src/ciam/system-blueprint.controller.ts) + [`system-blueprint.service.ts`](file:///d:/Python/ProRegis/api/src/ciam/system-blueprint.service.ts) (Audit `BP-01`/`BP-02`) และ Mount Read-Only ใน `docker-compose.yml` / `docker-compose.local.yml`
+  - เพิ่มแท็บ `System Blueprint` ใน [`settings/page.tsx`](file:///d:/Python/ProRegis/web/src/app/backoffice/settings/page.tsx) ([`SystemBlueprintTab.tsx`](file:///d:/Python/ProRegis/web/src/app/backoffice/settings/SystemBlueprintTab.tsx)) พร้อมค้นหา, Mermaid Render, Export `.md`, พิมพ์/Save PDF
+- **Enhanced AI Copilot Read-Only Analytics Tools & Central IAM MCP SSE (หมวด E):**
+  - สร้าง [`ai-tools.service.ts`](file:///d:/Python/ProRegis/api/src/ciam/ai-tools.service.ts) (`proregis_warranty_overview`, `proregis_production_summary`, `proregis_lookup_docnum`, `proregis_user_security_summary`, `proregis_image_catalog_summary`) กรองตาม RBAC อย่างเคร่งครัด + `invokeCentralIamMcpTool` เชื่อม `${ciam_base_url}/api/v1/mcp/sse` สำหรับ `SYSTEM_ADMIN` + `isMutationRequest` Guard
+  - ปรับ [`SpokeCopilotWidget.tsx`](file:///d:/Python/ProRegis/web/src/app/backoffice/SpokeCopilotWidget.tsx) ให้แสดงเฉพาะเมื่อเปิดใช้งานและพร้อมใช้ API Key (หรือ Ollama) พร้อมแสดง badge ของ Read-Only Tools ที่ใช้ตอบคำถาม
 
 ---
 
