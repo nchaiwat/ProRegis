@@ -1,8 +1,10 @@
-import { Controller, Get, Post, Put, Delete, Body, Param, UseGuards, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Controller, Get, Post, Put, Delete, Body, Param, Req, Res, UseGuards, NotFoundException, BadRequestException } from '@nestjs/common';
+import type { Request, Response } from 'express';
 import { UsersService } from './users.service';
 import { UserRole, UserStatus } from './user.entity';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard, Roles } from '../auth/roles.guard';
+import { enforceEndpointRateLimit } from '../common/api-security';
 
 @Controller('users')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -24,7 +26,8 @@ export class UsersController {
       email: u.email,
       mobile: u.mobile,
       telegramId: u.telegramId,
-      pinCode: u.pinCode,
+      pinCode: null,
+      hasPinCode: Boolean(u.pinHash || u.pinCode),
       lastLogin: u.lastLogin,
       role: u.role,
       status: u.status,
@@ -91,6 +94,7 @@ export class UsersController {
       mobile: string | null;
       telegramId: string | null;
       pinCode?: string | null;
+      clearPin?: boolean;
       isAdAuth?: boolean;
     },
   ) {
@@ -110,9 +114,15 @@ export class UsersController {
   @Put(':id/password-pin')
   async updatePasswordAndPin(
     @Param('id') id: string,
-    @Body() body: { passwordPlain?: string; pinCode?: string | null },
+    @Body() body: { passwordPlain?: string; pinCode?: string | null; clearPin?: boolean },
   ) {
-    await this.usersService.updateUserPasswordAndPin(id, body.passwordPlain, body.pinCode);
+    await this.usersService.updateUserPasswordAndPin(
+      id,
+      body.passwordPlain,
+      body.pinCode,
+      false,
+      Boolean(body.clearPin),
+    );
     return {
       success: true,
       message: 'ปรับปรุงรหัสผ่านและ PIN Code เรียบร้อยแล้ว',
@@ -120,7 +130,12 @@ export class UsersController {
   }
 
   @Post(':id/test-telegram')
-  async testTelegram(@Param('id') id: string) {
+  async testTelegram(
+    @Param('id') id: string,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    enforceEndpointRateLimit(req, res, 'test_telegram', 10, 60_000);
     const user = await this.usersService.findById(id);
     if (!user) {
       throw new NotFoundException('ไม่พบผู้ใช้ที่ระบุ');

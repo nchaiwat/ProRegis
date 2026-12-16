@@ -74,7 +74,7 @@ export declare class CiamSsoAuthController {
     private readonly ciamService;
     private readonly auditService;
     constructor(ciamService: CiamService, auditService: AuditService);
-    ssoLoginRedirect(res: Response, prompt?: string, reason?: string): Promise<void>;
+    ssoLoginRedirect(res: Response, prompt?: string, reason?: string, launch?: string): Promise<void>;
     getSsoConfig(): Promise<{
         sso_enabled: boolean;
         break_glass_active: boolean;
@@ -91,7 +91,7 @@ export declare class CiamSsoAuthController {
         redirect_uri: string;
         prompt?: string;
         reason?: string;
-    }): Promise<{
+    }, req: Request, res: Response): Promise<{
         authorize_url: string;
         code_verifier: string;
         state: string;
@@ -251,7 +251,7 @@ export declare class AiCopilotController {
             role: string;
             content: string;
         }>;
-    }, req: Request): Promise<{
+    }, req: Request, res: Response): Promise<{
         message: {
             role: string;
             content: string;

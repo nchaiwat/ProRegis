@@ -1,3 +1,4 @@
+import type { Request, Response } from 'express';
 import { OtpService } from './otp.service';
 declare class RequestOtpDto {
     contact?: string;
@@ -12,7 +13,7 @@ declare class VerifyOtpDto {
 export declare class OtpController {
     private readonly otpService;
     constructor(otpService: OtpService);
-    requestOtp(body: RequestOtpDto): Promise<{
+    requestOtp(body: RequestOtpDto, req: Request, res: Response): Promise<{
         success: boolean;
         expiresIn: number;
         refCode?: string;

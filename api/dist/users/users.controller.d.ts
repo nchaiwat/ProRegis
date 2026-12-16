@@ -1,3 +1,4 @@
+import type { Request, Response } from 'express';
 import { UsersService } from './users.service';
 import { UserRole, UserStatus } from './user.entity';
 export declare class UsersController {
@@ -13,7 +14,8 @@ export declare class UsersController {
         email: string | null;
         mobile: string | null;
         telegramId: string | null;
-        pinCode: string | null;
+        pinCode: null;
+        hasPinCode: boolean;
         lastLogin: Date | null;
         role: UserRole;
         status: UserStatus;
@@ -56,6 +58,7 @@ export declare class UsersController {
         mobile: string | null;
         telegramId: string | null;
         pinCode?: string | null;
+        clearPin?: boolean;
         isAdAuth?: boolean;
     }): Promise<{
         success: boolean;
@@ -70,11 +73,12 @@ export declare class UsersController {
     updatePasswordAndPin(id: string, body: {
         passwordPlain?: string;
         pinCode?: string | null;
+        clearPin?: boolean;
     }): Promise<{
         success: boolean;
         message: string;
     }>;
-    testTelegram(id: string): Promise<{
+    testTelegram(id: string, req: Request, res: Response): Promise<{
         success: boolean;
         message: string;
     }>;

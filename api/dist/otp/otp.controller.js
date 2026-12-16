@@ -15,6 +15,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.OtpController = void 0;
 const common_1 = require("@nestjs/common");
 const otp_service_1 = require("./otp.service");
+const api_security_1 = require("../common/api-security");
 class RequestOtpDto {
     contact;
     phone;
@@ -30,11 +31,14 @@ let OtpController = class OtpController {
     constructor(otpService) {
         this.otpService = otpService;
     }
-    async requestOtp(body) {
+    async requestOtp(body, req, res) {
         const contact = body.contact || body.phone;
         if (!contact) {
             throw new common_1.BadRequestException('Contact or phone number is required.');
         }
+        const normalizedContact = String(contact).trim().toLowerCase();
+        (0, api_security_1.enforceEndpointRateLimit)(req, res, 'otp_request_ip', 20, 5 * 60_000);
+        (0, api_security_1.enforceEndpointRateLimit)(req, res, 'otp_request_contact', 5, 5 * 60_000, normalizedContact);
         const channel = body.channel || (contact.includes('@') ? 'email' : 'sms');
         return this.otpService.generateAndSendOtp(contact, channel);
     }
@@ -51,8 +55,10 @@ exports.OtpController = OtpController;
 __decorate([
     (0, common_1.Post)('request'),
     __param(0, (0, common_1.Body)()),
+    __param(1, (0, common_1.Req)()),
+    __param(2, (0, common_1.Res)({ passthrough: true })),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [RequestOtpDto]),
+    __metadata("design:paramtypes", [RequestOtpDto, Object, Object]),
     __metadata("design:returntype", Promise)
 ], OtpController.prototype, "requestOtp", null);
 __decorate([

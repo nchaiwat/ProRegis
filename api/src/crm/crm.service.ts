@@ -3,6 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Registration } from '../registration/registration.entity';
 import { ProductionOrder } from '../production-order/production-order.entity';
+import { clampPagination } from '../common/api-security';
 
 export class CrmFilterDto {
   page?: number;
@@ -43,8 +44,8 @@ export class CrmService {
 
   // Get paginated list of registrations with optional filters
   async getRegistrations(filters: CrmFilterDto) {
-    const page = filters.page ? parseInt(filters.page as any, 10) : 1;
-    const limit = filters.limit ? parseInt(filters.limit as any, 10) : 10;
+    const page = clampPagination(filters.page, 1, 1, 100000);
+    const limit = clampPagination(filters.limit, 10, 1, 100);
     const skip = (page - 1) * limit;
 
     const phoneQb = this.registrationRepository

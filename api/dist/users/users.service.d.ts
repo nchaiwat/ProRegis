@@ -4,6 +4,7 @@ import { User, UserRole, UserStatus } from './user.entity';
 import { RolePermission } from './role-permission.entity';
 import { TelegramService } from '../telegram/telegram.service';
 export declare const LOCAL_PASSWORD_EXPIRY_DAYS = 90;
+export declare function isPinRoleAllowed(role: UserRole): boolean;
 export declare function validatePasswordComplexity(password: string, username?: string): string | null;
 export declare function isPasswordExpired(passwordChangedAt: Date | null, createdAt?: Date): {
     isExpired: boolean;
@@ -29,9 +30,11 @@ export declare class UsersService implements OnApplicationBootstrap {
         mobile: string | null;
         telegramId: string | null;
         pinCode?: string | null;
+        clearPin?: boolean;
         isAdAuth?: boolean;
     }): Promise<User>;
-    updateUserPasswordAndPin(id: string, passwordPlain?: string, pinCode?: string | null, isPasswordCachedFromAd?: boolean): Promise<User>;
+    updateUserPasswordAndPin(id: string, passwordPlain?: string, pinCode?: string | null, isPasswordCachedFromAd?: boolean, clearPin?: boolean): Promise<User>;
+    migrateLegacyPinToHash(user: User, plainPin: string): Promise<void>;
     deleteUser(id: string): Promise<void>;
     recordFailedAttempt(user: User): Promise<void>;
     resetFailedAttempts(user: User): Promise<void>;

@@ -36,6 +36,7 @@ let User = class User {
     mobile;
     telegramId;
     pinCode;
+    pinHash;
     lastLogin;
     role;
     status;
@@ -93,6 +94,10 @@ __decorate([
     (0, typeorm_1.Column)({ name: 'pin_code', type: 'varchar', length: 6, nullable: true }),
     __metadata("design:type", Object)
 ], User.prototype, "pinCode", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ name: 'pin_hash', type: 'varchar', length: 255, nullable: true }),
+    __metadata("design:type", Object)
+], User.prototype, "pinHash", void 0);
 __decorate([
     (0, typeorm_1.Column)({ name: 'last_login', type: 'timestamp', nullable: true }),
     __metadata("design:type", Object)

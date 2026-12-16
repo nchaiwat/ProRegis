@@ -1,6 +1,7 @@
 import {
   validatePasswordComplexity,
   isPasswordExpired,
+  isPinRoleAllowed,
   LOCAL_PASSWORD_EXPIRY_DAYS,
 } from '../users/users.service';
 import {
@@ -36,12 +37,22 @@ import {
   ALLOWED_CIAM_MCP_TOOLS,
 } from '../ciam/ai-tools.service';
 import { UserRole } from '../users/user.entity';
+import {
+  timingSafeStringEqual,
+  assertSafeOutboundUrl,
+  clampPagination,
+  buildCorsOriginChecker,
+  ScopedRateLimiter,
+} from '../common/api-security';
+import { SafeHttpExceptionFilter } from '../common/http-exception.filter';
+import { BackofficeService } from '../backoffice/backoffice.service';
+import { resolveLogoutNavigation } from '../../../web/src/lib/auth-logout';
 import { UnauthorizedException, BadRequestException, HttpException, ForbiddenException } from '@nestjs/common';
 
-describe('Central IAM Framework v2.17.0 & Security Compliance Tests', () => {
+describe('Central IAM Framework v2.19.0 & Security Compliance Tests', () => {
   describe('Constants & Compliance Handshake', () => {
-    it('should have CIAM_FRAMEWORK_VERSION as 2.17.0', () => {
-      expect(CIAM_FRAMEWORK_VERSION).toBe('2.17.0');
+    it('should have CIAM_FRAMEWORK_VERSION as 2.19.0', () => {
+      expect(CIAM_FRAMEWORK_VERSION).toBe('2.19.0');
     });
 
     it('should include Central IAM VPS IP and Corporate Whitelist in ALLOWED_CIAM_IPS', () => {
@@ -329,7 +340,7 @@ describe('Central IAM Framework v2.17.0 & Security Compliance Tests', () => {
     it('should load all 5 blueprint markdown files with mermaid and zero real secrets', () => {
       const bpService = new SystemBlueprintService();
       const bp = bpService.getBlueprint();
-      expect(bp.framework_version).toBe('2.17.0');
+      expect(bp.framework_version).toBe('2.19.0');
       expect(bp.total_sections).toBe(5);
       expect(bp.sections.map((s) => s.filename)).toEqual([
         '01-architecture.md',
@@ -367,6 +378,225 @@ describe('Central IAM Framework v2.17.0 & Security Compliance Tests', () => {
 
       expect(isMutationRequest('ช่วยลบข้อมูลลูกค้าคนนี้หน่อย')).toBe(true);
       expect(isMutationRequest('สรุปยอดลงทะเบียนรับประกันเดือนนี้')).toBe(false);
+    });
+  });
+
+  describe('OWASP API Security Top 10 (v2.18.0 - Group J)', () => {
+    it('should perform constant-time secret comparison safely across equal and unequal lengths', () => {
+      expect(timingSafeStringEqual('sec_proregis_mgmt_2026', 'sec_proregis_mgmt_2026')).toBe(true);
+      expect(timingSafeStringEqual('sec_proregis_mgmt_2026', 'sec_proregis_mgmt_2027')).toBe(false);
+      expect(timingSafeStringEqual('short', 'much_longer_secret_key')).toBe(false);
+    });
+
+    it('should block SSRF targets (cloud metadata, embedded credentials, non-http, private IPs)', () => {
+      expect(assertSafeOutboundUrl('https://ciam.windowasia.com').hostname).toBe('ciam.windowasia.com');
+      expect(() => assertSafeOutboundUrl('http://169.254.169.254/latest/meta-data/')).toThrow(BadRequestException);
+      expect(() => assertSafeOutboundUrl('http://metadata.google.internal/computeMetadata/v1/')).toThrow(
+        BadRequestException,
+      );
+      expect(() => assertSafeOutboundUrl('https://user:pass@ciam.windowasia.com')).toThrow(BadRequestException);
+      expect(() => assertSafeOutboundUrl('file:///etc/passwd')).toThrow(BadRequestException);
+      expect(() => assertSafeOutboundUrl('http://172.18.0.1:3100')).toThrow(BadRequestException);
+      expect(
+        assertSafeOutboundUrl('http://172.18.0.1:3100', { allowInternalHost: true }).hostname,
+      ).toBe('172.18.0.1');
+    });
+
+    it('should enforce strict CORS allowlist in production mode', () => {
+      const prevEnv = process.env.NODE_ENV;
+      process.env.NODE_ENV = 'production';
+      try {
+        const checker = buildCorsOriginChecker();
+        const results: Array<[string | undefined, boolean | undefined]> = [];
+        for (const origin of [
+          'https://proregis.windowasia.com',
+          'https://ciam.windowasia.com',
+          'https://evil.example.com',
+          undefined,
+        ]) {
+          checker(origin, (_err, allow) => results.push([origin, allow]));
+        }
+        expect(results).toEqual([
+          ['https://proregis.windowasia.com', true],
+          ['https://ciam.windowasia.com', true],
+          ['https://evil.example.com', false],
+          [undefined, true],
+        ]);
+      } finally {
+        process.env.NODE_ENV = prevEnv;
+      }
+    });
+
+    it('should clamp pagination limits and enforce per-bucket rate limits', () => {
+      expect(clampPagination('5000', 10, 1, 100)).toBe(100);
+      expect(clampPagination('-5', 10, 1, 100)).toBe(1);
+      expect(clampPagination('bad', 10, 1, 100)).toBe(10);
+
+      const limiter = new ScopedRateLimiter();
+      for (let i = 0; i < 3; i++) {
+        expect(limiter.check('ai_chat', '203.0.113.10:u1', 3, 60_000).allowed).toBe(true);
+      }
+      const blocked = limiter.check('ai_chat', '203.0.113.10:u1', 3, 60_000);
+      expect(blocked.allowed).toBe(false);
+      expect(blocked.retryAfter).toBeGreaterThanOrEqual(1);
+      // Different bucket stays unaffected
+      expect(limiter.check('crm_export', '203.0.113.10:u1', 3, 60_000).allowed).toBe(true);
+    });
+
+    it('should mask unexpected 500 errors and preserve HttpException payloads in SafeHttpExceptionFilter', () => {
+      const filter = new SafeHttpExceptionFilter();
+      const makeHost = () => {
+        const out: { status?: number; body?: any } = {};
+        const res = {
+          status: (s: number) => {
+            out.status = s;
+            return res;
+          },
+          json: (b: any) => {
+            out.body = b;
+            return res;
+          },
+        };
+        const host: any = {
+          switchToHttp: () => ({
+            getResponse: () => res,
+            getRequest: () => ({ method: 'GET', url: '/test' }),
+          }),
+        };
+        return { host, out };
+      };
+
+      const err500 = makeHost();
+      filter.catch(new Error('SQL syntax error at line 1: SECRET_DETAIL'), err500.host);
+      expect(err500.out.status).toBe(500);
+      expect(JSON.stringify(err500.out.body)).not.toContain('SQL syntax error');
+
+      const err413 = makeHost();
+      filter.catch({ type: 'entity.too.large' }, err413.host);
+      expect(err413.out.status).toBe(413);
+
+      const err403 = makeHost();
+      filter.catch(new ForbiddenException('ไม่มีสิทธิ์เข้าถึง'), err403.host);
+      expect(err403.out.status).toBe(403);
+      expect(err403.out.body.message).toBe('ไม่มีสิทธิ์เข้าถึง');
+    });
+
+    it('should filter CIAM/AI keys and mask secrets in BackofficeService settings (BOPLA)', async () => {
+      const storedRows = [
+        { key: 'QR_CODE_MODE', value: 'STATIC', category: 'general', updatedAt: new Date() },
+        { key: 'SMTP_PASS', value: 'SuperSecretSmtpPass2026', category: 'general', updatedAt: new Date() },
+        { key: 'SMS_API_SECRET', value: '4bu6uRdNlUKq10ZI', category: 'general', updatedAt: new Date() },
+        { key: 'ciam_client_secret', value: 'sec_hidden_ciam_secret', category: 'central_iam', updatedAt: new Date() },
+        { key: 'ai_api_key', value: 'AIzaSecretHiddenKey', category: 'ai_copilot', updatedAt: new Date() },
+      ];
+      let savedCount = 0;
+      const mockRepo = {
+        find: async () => storedRows,
+        findOne: async ({ where: { key } }: any) => storedRows.find((r) => r.key === key) || null,
+        create: (d: any) => d,
+        save: async () => {
+          savedCount += 1;
+        },
+      };
+      const boService = new BackofficeService(
+        {} as any,
+        {} as any,
+        {} as any,
+        mockRepo as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+      );
+
+      const settings = await boService.getSystemSettings();
+      expect(settings['ciam_client_secret']).toBeUndefined();
+      expect(settings['ai_api_key']).toBeUndefined();
+      expect(settings['SMTP_PASS'].value).toBe('****2026');
+      expect(settings['SMS_API_SECRET'].value).toBe('****10ZI');
+
+      await expect(boService.updateSystemSetting('ciam_sso_enabled', 'false')).rejects.toThrow(BadRequestException);
+      await boService.updateSystemSetting('SMTP_PASS', '****2026');
+      expect(savedCount).toBe(0);
+    });
+
+    it('should restrict operational PIN usage to non-admin/non-manager roles only', () => {
+      expect(isPinRoleAllowed(UserRole.QR_GENERATOR)).toBe(true);
+      expect(isPinRoleAllowed(UserRole.IMAGE_EDITOR)).toBe(true);
+      expect(isPinRoleAllowed(UserRole.SYSTEM_ADMIN)).toBe(false);
+      expect(isPinRoleAllowed(UserRole.CRM_MANAGER)).toBe(false);
+    });
+  });
+
+  describe('Entry-Origin-Aware Logout & Strict Local Isolation (v2.19.0)', () => {
+    const origin = 'https://proregis.windowasia.com';
+    const ciamBaseUrl = 'https://ciam.windowasia.com';
+
+    it('should isolate local login logouts and idle timeouts strictly to Spoke /backoffice', () => {
+      const localManual = resolveLogoutNavigation({
+        authProvider: 'local',
+        launchOrigin: 'direct',
+        ciamBaseUrl,
+        reason: 'manual',
+        currentPath: '/backoffice/crm',
+        origin,
+      });
+      expect(localManual.targetUrl).toBe('/backoffice?local=1');
+      expect(localManual.setManualLogin).toBe(true);
+      expect(localManual.targetUrl).not.toContain('ciam.windowasia.com');
+
+      const localIdle = resolveLogoutNavigation({
+        authProvider: 'local',
+        launchOrigin: 'direct',
+        ciamBaseUrl,
+        reason: 'idle_timeout',
+        currentPath: '/backoffice/crm',
+        origin,
+      });
+      expect(localIdle.targetUrl).toBe('/backoffice?reason=idle_timeout&redirect_uri=%2Fbackoffice%2Fcrm');
+      expect(localIdle.targetUrl).not.toContain('ciam.windowasia.com');
+    });
+
+    it('should route direct SSO manual logout through full_logout=1 back to Spoke /backoffice?local=1', () => {
+      const directManual = resolveLogoutNavigation({
+        authProvider: 'sso',
+        launchOrigin: 'direct',
+        ciamBaseUrl,
+        reason: 'manual',
+        currentPath: '/backoffice/dashboard',
+        origin,
+      });
+      expect(directManual.targetUrl).toContain(`${ciamBaseUrl}/api/v1/oauth/logout?full_logout=1`);
+      expect(directManual.targetUrl).not.toContain('return_to_portal=1');
+      expect(directManual.targetUrl).toContain(
+        encodeURIComponent(`${origin}/backoffice?local=1`),
+      );
+    });
+
+    it('should route portal-launched SSO manual logout through return_to_portal=1 and idle timeout through full_logout=1', () => {
+      const portalManual = resolveLogoutNavigation({
+        authProvider: 'sso',
+        launchOrigin: 'portal',
+        ciamBaseUrl,
+        reason: 'manual',
+        currentPath: '/backoffice/dashboard',
+        origin,
+      });
+      expect(portalManual.targetUrl).toContain(`${ciamBaseUrl}/api/v1/oauth/logout?return_to_portal=1`);
+      expect(portalManual.targetUrl).toContain(
+        encodeURIComponent(`${origin}/backoffice?local=1`),
+      );
+
+      const portalIdle = resolveLogoutNavigation({
+        authProvider: 'sso',
+        launchOrigin: 'portal',
+        ciamBaseUrl,
+        reason: 'idle_timeout',
+        currentPath: '/backoffice/settings',
+        origin,
+      });
+      expect(portalIdle.targetUrl).toContain(`${ciamBaseUrl}/api/v1/oauth/logout?full_logout=1&reason=idle_timeout`);
     });
   });
 });

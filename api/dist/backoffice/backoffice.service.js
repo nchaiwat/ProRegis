@@ -46,7 +46,7 @@ var __param = (this && this.__param) || function (paramIndex, decorator) {
 };
 var BackofficeService_1;
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.BackofficeService = void 0;
+exports.BackofficeService = exports.MASKED_BACKOFFICE_SECRET_KEYS = exports.BACKOFFICE_GENERAL_SETTING_KEYS = void 0;
 const common_1 = require("@nestjs/common");
 const config_1 = require("@nestjs/config");
 const typeorm_1 = require("@nestjs/typeorm");
@@ -61,6 +61,47 @@ const sap_service_1 = require("../sap/sap.service");
 const products_service_1 = require("../products/products.service");
 const crypto = __importStar(require("crypto"));
 const nodemailer = __importStar(require("nodemailer"));
+const api_security_1 = require("../common/api-security");
+exports.BACKOFFICE_GENERAL_SETTING_KEYS = new Set([
+    'QR_CODE_MODE',
+    'VERIFICATION_MODE',
+    'TELEGRAM_API_BASE_URL',
+    'TELEGRAM_BOT_TOKEN',
+    'TELEGRAM_GROUP_ID',
+    'SAP_SERVICE_LAYER_URL',
+    'SAP_COMPANY_DB',
+    'SAP_USERNAME',
+    'SAP_PASSWORD',
+    'SMS_PROVIDER_NAME',
+    'SMS_API_KEY',
+    'SMS_API_SECRET',
+    'SMS_SEND_URL',
+    'SMS_VALIDATE_URL',
+    'SMS_PROJECT_KEY',
+    'SMS_OTP_MODE',
+    'EMAIL_OTP_MODE',
+    'SMTP_HOST',
+    'SMTP_PORT',
+    'SMTP_SECURE',
+    'SMTP_USER',
+    'SMTP_PASS',
+    'SMTP_FROM_NAME',
+    'SMTP_FROM_EMAIL',
+    'SMTP_EMAIL_SUBJECT',
+    'SMTP_EMAIL_BODY',
+]);
+exports.MASKED_BACKOFFICE_SECRET_KEYS = new Set([
+    'TELEGRAM_BOT_TOKEN',
+    'SAP_PASSWORD',
+    'SMS_API_SECRET',
+    'SMTP_PASS',
+]);
+const URL_BACKOFFICE_SETTING_KEYS = new Set([
+    'TELEGRAM_API_BASE_URL',
+    'SAP_SERVICE_LAYER_URL',
+    'SMS_SEND_URL',
+    'SMS_VALIDATE_URL',
+]);
 const SECRET_KEY = crypto
     .createHash('sha256')
     .update(process.env.AES_SECRET_KEY || 'WindowAsiaSecretKey2026')
@@ -170,11 +211,27 @@ let BackofficeService = BackofficeService_1 = class BackofficeService {
             }
         }
     }
+    maskBackofficeSecret(value) {
+        if (!value)
+            return '';
+        if (value.length <= 8)
+            return '****';
+        return `****${value.slice(-4)}`;
+    }
     async getSystemSettings() {
         const list = await this.systemSettingRepository.find();
         const result = {};
         for (const item of list) {
-            result[item.key] = { value: item.value, updatedAt: item.updatedAt };
+            if (item.key.startsWith('ciam_') ||
+                item.key.startsWith('ai_') ||
+                item.category === 'central_iam' ||
+                item.category === 'ai_copilot') {
+                continue;
+            }
+            const value = exports.MASKED_BACKOFFICE_SECRET_KEYS.has(item.key)
+                ? this.maskBackofficeSecret(item.value || '')
+                : item.value;
+            result[item.key] = { value, updatedAt: item.updatedAt };
         }
         const now = new Date();
         if (!result['QR_CODE_MODE'])
@@ -204,6 +261,18 @@ let BackofficeService = BackofficeService_1 = class BackofficeService {
         return result;
     }
     async updateSystemSetting(key, value) {
+        if (!exports.BACKOFFICE_GENERAL_SETTING_KEYS.has(key)) {
+            throw new common_1.BadRequestException(`ไม่อนุญาตให้แก้ไขการตั้งค่า '${key}' ผ่านช่องทางนี้`);
+        }
+        if (exports.MASKED_BACKOFFICE_SECRET_KEYS.has(key) && String(value || '').includes('****')) {
+            return;
+        }
+        if (URL_BACKOFFICE_SETTING_KEYS.has(key) && String(value || '').trim()) {
+            (0, api_security_1.assertSafeOutboundUrl)(value, {
+                allowInternalHost: key === 'SAP_SERVICE_LAYER_URL',
+                label: key,
+            });
+        }
         let setting = await this.systemSettingRepository.findOne({ where: { key } });
         if (!setting) {
             setting = this.systemSettingRepository.create({ key, value });
@@ -222,7 +291,9 @@ let BackofficeService = BackofficeService_1 = class BackofficeService {
         const smtpPort = parseInt(config.smtpPort || '587', 10);
         const smtpSecure = config.smtpSecure === 'true';
         const smtpUser = config.smtpUser || 'itwindowasia@gmail.com';
-        const smtpPass = config.smtpPass || '';
+        const smtpPass = !config.smtpPass || config.smtpPass.includes('****')
+            ? await this.getSettingValue('SMTP_PASS', '')
+            : config.smtpPass;
         const smtpFromName = config.smtpFromName || 'Window Asia Warranty';
         const smtpFromEmail = config.smtpFromEmail || smtpUser;
         const testEmail = config.testEmail;

@@ -9,6 +9,8 @@ import { AuditLog } from '../audit/audit-log.entity';
 import { TelegramService } from '../telegram/telegram.service';
 import { SapService } from '../sap/sap.service';
 import { ProductsService } from '../products/products.service';
+export declare const BACKOFFICE_GENERAL_SETTING_KEYS: Set<string>;
+export declare const MASKED_BACKOFFICE_SECRET_KEYS: Set<string>;
 export interface GeneratedRow {
     code: string;
     pd: string;
@@ -27,6 +29,7 @@ export declare class BackofficeService implements OnModuleInit {
     constructor(logRepository: Repository<GenerationLog>, productionOrderRepository: Repository<ProductionOrder>, registrationRepository: Repository<Registration>, systemSettingRepository: Repository<SystemSetting>, auditLogRepository: Repository<AuditLog>, telegramService: TelegramService, sapService: SapService, productsService: ProductsService, configService: ConfigService);
     onModuleInit(): Promise<void>;
     private seedSettings;
+    private maskBackofficeSecret;
     getSystemSettings(): Promise<Record<string, {
         value: string;
         updatedAt: Date;

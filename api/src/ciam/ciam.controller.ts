@@ -20,6 +20,7 @@ import { AuditService } from '../audit/audit.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard, Roles } from '../auth/roles.guard';
 import { evaluateRateLimitOnly } from '../auth/bot-defense';
+import { clampPagination, enforceEndpointRateLimit } from '../common/api-security';
 
 function extractClientIp(req: Request): string | null {
   const raw =
@@ -79,10 +80,12 @@ export class CiamSsoAuthController {
     @Res() res: Response,
     @Query('prompt') prompt?: string,
     @Query('reason') reason?: string,
+    @Query('launch') launch?: string,
   ) {
     const qs = new URLSearchParams();
     if (prompt && prompt.trim()) qs.set('prompt', prompt.trim());
     if (reason && reason.trim()) qs.set('reason', reason.trim());
+    if (launch && launch.trim()) qs.set('launch', launch.trim());
     const queryStr = qs.toString();
     return res.redirect(`/auth/start${queryStr ? `?${queryStr}` : ''}`);
   }
@@ -94,7 +97,12 @@ export class CiamSsoAuthController {
 
   @Post('authorize-url')
   @HttpCode(HttpStatus.OK)
-  async getAuthorizeUrl(@Body() body: { redirect_uri: string; prompt?: string; reason?: string }) {
+  async getAuthorizeUrl(
+    @Body() body: { redirect_uri: string; prompt?: string; reason?: string },
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    enforceEndpointRateLimit(req, res, 'sso_authorize', 30, 60_000);
     return this.ciamService.createAuthorizeUrl(body?.redirect_uri, {
       prompt: body?.prompt,
       reason: body?.reason,
@@ -266,7 +274,13 @@ export class AiCopilotController {
   @Post(['ai/chat', 'api/ai/chat'])
   @HttpCode(HttpStatus.OK)
   @UseGuards(JwtAuthGuard)
-  async chat(@Body() body: { messages: Array<{ role: string; content: string }> }, @Req() req: Request) {
+  async chat(
+    @Body() body: { messages: Array<{ role: string; content: string }> },
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const username = (req as any).user?.username || 'anonymous';
+    enforceEndpointRateLimit(req, res, 'ai_chat', 20, 60_000, username);
     return this.ciamService.chatWithCopilot(body?.messages || [], (req as any).user);
   }
 
@@ -274,7 +288,7 @@ export class AiCopilotController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('SYSTEM_ADMIN')
   async getTransactionLogs(@Query('limit') limit?: string) {
-    const parsedLimit = limit ? parseInt(limit, 10) : 100;
+    const parsedLimit = clampPagination(limit, 100, 1, 500);
     const logs = await this.auditService.getTransactionLogs(parsedLimit);
     return { logs };
   }

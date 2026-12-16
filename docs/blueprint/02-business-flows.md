@@ -35,6 +35,19 @@ sequenceDiagram
     Web->>CIAM: Redirect บังคับกรอกรหัสผ่านใหม่เสมอ
 ```
 
+### 1.1 Entry-Origin-Aware Logout & Strict Local Logout Isolation (v2.19.0)
+
+```mermaid
+flowchart TD
+    Event["Logout / Idle Timeout / 401"] --> CheckProv{"auth_provider == 'sso'?"}
+    CheckProv -->|"No (Local / Break-Glass)"| LocalOut["ล้าง Session Spoke<br/>กลับ /backoffice?local=1 หรือ ?reason=idle_timeout<br/>(ห้ามเรียก CIAM /portal)"]
+    CheckProv -->|"Yes (SSO)"| CheckReason{"reason == 'idle_timeout'?"}
+    CheckReason -->|"Yes (Idle / 401)"| IdleCiam["GET /api/v1/oauth/logout?full_logout=1&reason=idle_timeout<br/>-> กลับ /backoffice?reason=idle_timeout"]
+    CheckReason -->|"No (Manual Logout)"| CheckOrigin{"launch_origin == 'portal'?"}
+    CheckOrigin -->|"Yes (?launch=portal)"| PortalOut["GET /api/v1/oauth/logout?return_to_portal=1<br/>-> กลับ /portal (ถ้ายังมี CIAM Session)"]
+    CheckOrigin -->|"No (Direct Spoke SSO)"| DirectOut["GET /api/v1/oauth/logout?full_logout=1<br/>-> ล้าง CIAM Session แล้วหยุดที่ /backoffice?local=1"]
+```
+
 ---
 
 ## 2. Local / AD Login, Bot Defense 3 Layers & 90-Day Rotation

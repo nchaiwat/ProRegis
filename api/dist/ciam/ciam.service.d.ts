@@ -10,7 +10,7 @@ import { TelegramService } from '../telegram/telegram.service';
 import { ZERO_TRAINING_PRIVACY_HEADERS, sanitizeContextForPrivacy } from './privacy-dlp';
 import { AiToolsService } from './ai-tools.service';
 export { ZERO_TRAINING_PRIVACY_HEADERS, sanitizeContextForPrivacy };
-export declare const CIAM_FRAMEWORK_VERSION = "2.17.0";
+export declare const CIAM_FRAMEWORK_VERSION = "2.19.0";
 export declare const ALLOWED_CIAM_IPS: Set<string>;
 export interface CommandResultItem {
     command_id: string;

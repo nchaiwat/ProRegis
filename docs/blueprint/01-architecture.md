@@ -1,6 +1,6 @@
 # 01 — System Architecture (ProRegis)
 
-> **Standard:** Enterprise Central IAM Integration v2.17.0 (Mode A Cloud Two-Way + Mode C Outbound Reverse Heartbeat)  
+> **Standard:** Enterprise Central IAM Integration v2.19.0 (Mode A Cloud Two-Way + Mode C Outbound Reverse Heartbeat + OWASP API Security Top 10)  
 > **Zero-Secrets Policy:** เอกสารนี้ระบุเฉพาะชื่อ Environment Variable และชื่อคีย์ใน `system_settings` เท่านั้น ห้ามระบุรหัสผ่านหรือ Secret จริง
 
 ---
@@ -65,3 +65,12 @@ flowchart TD
   - **General / Customer:** `QR_CODE_MODE`, `VERIFICATION_MODE`, `SMS_OTP_MODE`, `SMS_PROVIDER_NAME`, `SMS_API_KEY`, `SMS_API_SECRET`, `SMS_PROJECT_KEY`, `SMS_SEND_URL`, `SMS_VALIDATE_URL`, `EMAIL_OTP_MODE`, `SMTP_*`, `TELEGRAM_*`, `SAP_*`.
   - **Central IAM (`central_iam`):** `ciam_base_url`, `ciam_client_id`, `ciam_client_secret`, `ciam_m2m_key`, `ciam_sso_enabled`, `ciam_break_glass_active`, `ciam_ad_gateway_url`, `ciam_auto_provision_group`, `ciam_session_ttl_minutes`, `ciam_idle_timeout_minutes`, `ciam_idle_warning_seconds`.
   - **AI Copilot (`ai_copilot`):** `ai_copilot_enabled`, `ai_provider`, `ai_model`, `ai_api_key`, `ai_base_url`, `ai_system_prompt`, `ai_allow_mcp_tools`.
+
+---
+
+## 5. OWASP API Security Top 10 (2023) Edge & Application Controls (v2.18.0)
+
+- **CORS Allowlist (`api/src/main.ts`):** อนุญาตเฉพาะ Origin ที่ลงทะเบียน (`https://proregis.windowasia.com`, `https://ciam.windowasia.com` และ `CORS_ALLOWED_ORIGINS`) คู่กับ `credentials: true` (ในโหมด Dev อนุญาต `localhost` / `127.0.0.1` / LAN เพิ่มเติม)
+- **Payload Size Caps (`HTTP 413`):** จำกัด Request Body ที่ `2 MB` สำหรับ API ทั่วไป และ `10 MB` เฉพาะ Endpoint อัปโหลดรูปสินค้า (`/backoffice/upload-image`) โดย Traefik ตั้ง `maxRequestBodyBytes=10485760`
+- **Security Headers & Safe Error Handling:** ส่ง `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Cache-Control: no-store` บนเส้นทาง Auth/Settings/Users/Directory/Blueprint และซ่อน Stack Trace บน Error 500 ผ่าน `SafeHttpExceptionFilter`
+- **SSRF & Outbound HTTP Guard (`api/src/common/api-security.ts`):** บล็อก Cloud Metadata (`169.254.0.0/16`, `metadata.google.internal`, `fd00:ec2::254`), Embedded Credentials (`user:pass@`), ปิดการตาม Redirect อัตโนมัติ (`redirect: 'manual'`) และกำหนด Timeout บนทุก Outbound `fetch`

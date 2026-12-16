@@ -28,6 +28,10 @@ export declare class BackofficeController {
     getAuthLogs(limit?: string): Promise<{
         logs: import("../audit/audit-log.entity").AuditLog[];
     }>;
+    getUiConfig(): Promise<{
+        success: boolean;
+        qrMode: string;
+    }>;
     getNextSequence(docNum: string): Promise<{
         success: boolean;
         error: string;
@@ -164,7 +168,7 @@ export declare class BackofficeController {
         testEmail: string;
         subject?: string;
         bodyTemplate?: string;
-    }): Promise<{
+    }, req: Request, res: Response): Promise<{
         success: boolean;
         message: string;
     }>;

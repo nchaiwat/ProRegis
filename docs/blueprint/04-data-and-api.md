@@ -11,6 +11,8 @@ erDiagram
         int system_seq_id UK
         varchar username UK
         varchar password_hash
+        varchar pin_code
+        varchar pin_hash
         varchar role
         varchar status
         boolean is_ad_auth
@@ -88,23 +90,41 @@ erDiagram
 
 ---
 
-## 2. Central IAM & Security API Matrix (v2.17.0)
+## 2. Complete API Inventory (OWASP API9:2023 & Central IAM v2.19.0)
 
-| Group | Method & Path | Auth / Guard | Description |
-| :---: | :--- | :--- | :--- |
-| **A** | `GET / PUT /api/settings/ciam-sso` | `JwtAuthGuard` + `SYSTEM_ADMIN` | อ่าน/แก้ไขคอนฟิก Central IAM แบบ Real-time (Mask Secrets) |
-| **A** | `POST /api/settings/ciam-sso/test-connection` | `JwtAuthGuard` + `SYSTEM_ADMIN` | ทดสอบ OIDC Discovery & JWKS Latency |
-| **B** | `GET /api/auth/sso/config` | Public | ส่งสถานะ SSO, Break-Glass, `framework_version: 2.17.0`, Idle Config |
-| **B** | `POST /api/auth/sso/authorize-url` | Public | สร้าง OIDC PKCE `S256` URL (รองรับ `prompt=login` & `reason`) |
-| **B** | `POST /api/auth/sso/callback` | Rate Limit L1 | แลก Code -> ตรวจ `RS256` JWKS -> JIT Provision -> `SSO-01..04` |
-| **B** | `POST /api/auth/sso/break-glass-toggle` | `JwtAuthGuard` + `SYSTEM_ADMIN` | เปิด/ปิดโหมดฉุกเฉิน Break-Glass + Telegram Alert (`BG-01`) |
-| **C** | `GET / POST / PATCH /api/v1/directory/accounts` | `X-Management-API-Key` + IP Whitelist | Mode A Directory Governance & 1-Click Offboarding |
-| **D** | `POST /api/settings/ciam-agent/sync-now` | `JwtAuthGuard` + `SYSTEM_ADMIN` | สั่ง Full Sync Mode C ทันทีนอกรอบ 120s |
-| **E** | `GET / PUT / POST /api/settings/ai(/test)` | `JwtAuthGuard` (`PUT/test`: Admin) | ตั้งค่า AI Copilot (Non-Admin ได้เฉพาะสถานะเปิด/ปิด) |
-| **E** | `POST /api/ai/chat` | `JwtAuthGuard` (RBAC Scoped) | สนทนา Read-Only Copilot + ProRegis Tools + CIAM MCP SSE |
-| **F** | `GET /api/v1/auth/login-challenge` | Public (`no-store`) | ออก HMAC-SHA256 Login Challenge (`min_elapsed_ms: 350`) |
-| **F/G/H** | `POST /api/auth/login`, `local/change-password`, `session/ping`, `logout` | Bot Defense / `JwtAuthGuard` | Login DB/AD, 90-Day Password Rotation, Sliding Idle Timeout & `TO-01` |
-| **I** | `GET /api/v1/system/blueprint(/export)` | `JwtAuthGuard` + `SYSTEM_ADMIN` | อ่าน/Export เอกสาร Blueprint + Audit `BP-01`/`BP-02` |
+| Domain / Group | Method & Path | Auth / Min Role | Status | Description |
+| :---: | :--- | :--- | :---: | :--- |
+| **Core** | `GET /` | Public | `ACTIVE` | Health/hello check |
+| **A** | `GET / PUT /api/settings/ciam-sso` | `JwtAuthGuard` + `SYSTEM_ADMIN` | `ACTIVE` | อ่าน/แก้ไขคอนฟิก Central IAM แบบ Real-time (Mask Secrets, SSRF Guard) |
+| **A** | `POST /api/settings/ciam-sso/test-connection` | `JwtAuthGuard` + `SYSTEM_ADMIN` | `ACTIVE` | ทดสอบ OIDC Discovery & JWKS Latency (`redirect: 'manual'`) |
+| **B** | `GET /api/auth/sso/config` | Public | `ACTIVE` | ส่งสถานะ SSO, Break-Glass, `framework_version: 2.19.0`, Idle Config |
+| **B** | `GET /api/auth/sso/login` & `/start` | Public | `ACTIVE` | RFC 9700 Bounce ส่งต่อ `prompt`, `reason`, `launch` ไปยัง `/auth/start` |
+| **B** | `POST /api/auth/sso/authorize-url` | Public (Rate Limit 30/60s) | `ACTIVE` | สร้าง OIDC PKCE `S256` URL (รองรับ `prompt=login` & `reason`) |
+| **B** | `POST /api/auth/sso/callback` | Rate Limit L1 (10/60s) | `ACTIVE` | แลก Code -> ตรวจ `RS256` JWKS -> JIT Provision -> `SSO-01..04` |
+| **B** | `POST /api/auth/sso/break-glass-toggle` | `JwtAuthGuard` + `SYSTEM_ADMIN` | `ACTIVE` | เปิด/ปิดโหมดฉุกเฉิน Break-Glass + Telegram Alert (`BG-01`) |
+| **C** | `GET / POST / PATCH /api/v1/directory/accounts` | `X-Management-API-Key` (Timing-Safe) + IP Whitelist | `ACTIVE` | Mode A Directory Governance & 1-Click Offboarding |
+| **C (Alias)** | `GET / POST / PATCH /api/directory/accounts` | `X-Management-API-Key` (Timing-Safe) + IP Whitelist | `ACTIVE` | Fallback alias ของ Directory Governance สำหรับ CIAM |
+| **D** | `POST /api/settings/ciam-agent/sync-now` | `JwtAuthGuard` + `SYSTEM_ADMIN` | `ACTIVE` | สั่ง Full Sync Mode C ทันทีนอกรอบ 120s |
+| **E** | `GET / PUT / POST /api/settings/ai(/test)` | `JwtAuthGuard` (`PUT/test`: `SYSTEM_ADMIN`) | `ACTIVE` | ตั้งค่า AI Copilot + SSRF Guard (Non-Admin ได้เฉพาะสถานะเปิด/ปิด) |
+| **E** | `POST /api/ai/chat` | `JwtAuthGuard` (Rate Limit 20/60s, RBAC Scoped) | `ACTIVE` | สนทนา Read-Only Copilot + ProRegis Tools + CIAM MCP SSE |
+| **E** | `GET /api/backoffice/transaction-logs` | `JwtAuthGuard` + `SYSTEM_ADMIN` | `ACTIVE` | ดึง Transaction Logs (`limit <= 500`) |
+| **F** | `GET /api/v1/auth/login-challenge` | Public (`no-store`) | `ACTIVE` | ออก HMAC-SHA256 Login Challenge (`min_elapsed_ms: 350`) |
+| **F/G/H** | `POST /api/auth/login`, `local/change-password`, `session/ping`, `logout` | Bot Defense / `JwtAuthGuard` | `ACTIVE` | Login DB/AD (PIN เฉพาะ Role หน้างาน), 90-Day Rotation, Idle Timeout & `TO-01` |
+| **I** | `GET /api/v1/system/blueprint(/export)` | `JwtAuthGuard` + `SYSTEM_ADMIN` | `ACTIVE` | อ่าน/Export เอกสาร Blueprint + Audit `BP-01`/`BP-02` |
+| **Backoffice** | `GET /api/backoffice/ui-config` | `JwtAuthGuard` (All Roles) | `ACTIVE` | อ่านค่า `qrMode` สำหรับ Layout โดยไม่เปิดเผย Settings อื่น |
+| **Backoffice** | `GET / POST /api/backoffice/settings(/test-email)` | `JwtAuthGuard` + `SYSTEM_ADMIN` | `ACTIVE` | ตั้งค่าทั่วไป (ซ่อน `ciam_*`/`ai_*`, Mask Secrets, Key Allowlist, Rate Limit Test Email) |
+| **Backoffice** | `POST /api/backoffice/generate`, `GET next-sequence` | `JwtAuthGuard` + `SYSTEM_ADMIN`/`QR_GENERATOR` | `ACTIVE` | สร้าง CSV Dynamic QR (Rate Limit 15/60s) และอ่าน Seq ถัดไป |
+| **Backoffice** | `GET /api/backoffice/dashboard-summary` | `JwtAuthGuard` + `SYSTEM_ADMIN`/`CRM_MANAGER` | `ACTIVE` | สรุปสถิติภาพรวม Backoffice |
+| **Backoffice** | `GET /api/backoffice/production-tracker` | `JwtAuthGuard` + `SYSTEM_ADMIN`/`QR_GENERATOR`/`CRM_MANAGER` | `ACTIVE` | ติดตามคำสั่งผลิต Static/Dynamic |
+| **Backoffice** | `POST /api/backoffice/check-product`, `GET lot-summary/:docNum` | `JwtAuthGuard` + All 4 Backoffice Roles | `ACTIVE` | ตรวจสอบสินค้า/Token และสรุป Lot |
+| **Backoffice** | `POST /upload-image`, `GET /custom-images`, `DELETE /product-image/:itemCode` | `JwtAuthGuard` + `SYSTEM_ADMIN`/`IMAGE_EDITOR` | `ACTIVE` | จัดการรูปสินค้า (Upload จำกัด `10 MB`) |
+| **Backoffice** | `GET /api/backoffice/logs`, `auth-logs`, `POST clear-test-data` | `JwtAuthGuard` + `SYSTEM_ADMIN` | `ACTIVE` | Audit/Auth Logs (`limit <= 500`) และล้างข้อมูลทดสอบ |
+| **Backoffice** | `POST /api/backoffice/decrypt` | Public (Customer Flow Helper) | `ACTIVE` | ถอดรหัส Token 12 หลักโหมด Dynamic สำหรับหน้าลงทะเบียน |
+| **Users** | `GET/POST/PUT/DELETE /users`, `PUT :id/password-pin`, `POST :id/test-telegram`, `GET/PUT users/roles` | `JwtAuthGuard` + `SYSTEM_ADMIN` | `ACTIVE` | จัดการผู้ใช้/สิทธิ์ (`pinCode` ไม่ถูกส่งออก; Test Telegram Rate Limit 10/60s) |
+| **CRM** | `GET /crm/registrations(/provinces/:id)`, `POST /crm/export`, `DELETE /crm/customer/:id` | `JwtAuthGuard` + `SYSTEM_ADMIN`/`CRM_MANAGER` | `ACTIVE` | ทะเบียนลูกค้า (`limit <= 100`, Export Rate Limit 10/60s, Mask PII, Audit PII) |
+| **Customer** | `GET /products/:token` | Public (Customer Isolated) | `ACTIVE` | ดึงข้อมูลสินค้า (DB -> SAP B1 Fallback) |
+| **Customer** | `POST /otp/request`, `POST /otp/verify` | Public (Rate Limit `/request` 20/5m IP & 5/5m Contact) | `ACTIVE` | ขอ/ยืนยัน OTP SMSMKT/Email |
+| **Customer** | `POST /registration(/*)` | Public (Customer Isolated) | `ACTIVE` | ลงทะเบียน, `by-phone`, `by-contact`, `check-phone`, `check-contact`, `check-status`, `add-unit` |
 
 ---
 

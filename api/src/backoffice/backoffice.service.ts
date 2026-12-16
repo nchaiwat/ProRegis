@@ -12,6 +12,50 @@ import { SapService, SapProductionOrderInfo } from '../sap/sap.service';
 import { ProductsService } from '../products/products.service';
 import * as crypto from 'crypto';
 import * as nodemailer from 'nodemailer';
+import { assertSafeOutboundUrl } from '../common/api-security';
+
+export const BACKOFFICE_GENERAL_SETTING_KEYS = new Set([
+  'QR_CODE_MODE',
+  'VERIFICATION_MODE',
+  'TELEGRAM_API_BASE_URL',
+  'TELEGRAM_BOT_TOKEN',
+  'TELEGRAM_GROUP_ID',
+  'SAP_SERVICE_LAYER_URL',
+  'SAP_COMPANY_DB',
+  'SAP_USERNAME',
+  'SAP_PASSWORD',
+  'SMS_PROVIDER_NAME',
+  'SMS_API_KEY',
+  'SMS_API_SECRET',
+  'SMS_SEND_URL',
+  'SMS_VALIDATE_URL',
+  'SMS_PROJECT_KEY',
+  'SMS_OTP_MODE',
+  'EMAIL_OTP_MODE',
+  'SMTP_HOST',
+  'SMTP_PORT',
+  'SMTP_SECURE',
+  'SMTP_USER',
+  'SMTP_PASS',
+  'SMTP_FROM_NAME',
+  'SMTP_FROM_EMAIL',
+  'SMTP_EMAIL_SUBJECT',
+  'SMTP_EMAIL_BODY',
+]);
+
+export const MASKED_BACKOFFICE_SECRET_KEYS = new Set([
+  'TELEGRAM_BOT_TOKEN',
+  'SAP_PASSWORD',
+  'SMS_API_SECRET',
+  'SMTP_PASS',
+]);
+
+const URL_BACKOFFICE_SETTING_KEYS = new Set([
+  'TELEGRAM_API_BASE_URL',
+  'SAP_SERVICE_LAYER_URL',
+  'SMS_SEND_URL',
+  'SMS_VALIDATE_URL',
+]);
 
 // ---------------------------------------------------------------------------
 // Encryption Config — ควรย้ายเป็น ENV variable ใน Production
@@ -139,11 +183,29 @@ export class BackofficeService implements OnModuleInit {
   // -------------------------------------------------------------------------
   // Settings Management
   // -------------------------------------------------------------------------
+  private maskBackofficeSecret(value: string): string {
+    if (!value) return '';
+    if (value.length <= 8) return '****';
+    return `****${value.slice(-4)}`;
+  }
+
   async getSystemSettings(): Promise<Record<string, { value: string; updatedAt: Date }>> {
     const list = await this.systemSettingRepository.find();
     const result: Record<string, { value: string; updatedAt: Date }> = {};
     for (const item of list) {
-      result[item.key] = { value: item.value, updatedAt: item.updatedAt };
+      // OWASP API3: Never expose Central IAM or AI Copilot secrets via general /backoffice/settings
+      if (
+        item.key.startsWith('ciam_') ||
+        item.key.startsWith('ai_') ||
+        item.category === 'central_iam' ||
+        item.category === 'ai_copilot'
+      ) {
+        continue;
+      }
+      const value = MASKED_BACKOFFICE_SECRET_KEYS.has(item.key)
+        ? this.maskBackofficeSecret(item.value || '')
+        : item.value;
+      result[item.key] = { value, updatedAt: item.updatedAt };
     }
     // Fallbacks
     const now = new Date();
@@ -163,6 +225,18 @@ export class BackofficeService implements OnModuleInit {
   }
 
   async updateSystemSetting(key: string, value: string): Promise<void> {
+    if (!BACKOFFICE_GENERAL_SETTING_KEYS.has(key)) {
+      throw new BadRequestException(`ไม่อนุญาตให้แก้ไขการตั้งค่า '${key}' ผ่านช่องทางนี้`);
+    }
+    if (MASKED_BACKOFFICE_SECRET_KEYS.has(key) && String(value || '').includes('****')) {
+      return;
+    }
+    if (URL_BACKOFFICE_SETTING_KEYS.has(key) && String(value || '').trim()) {
+      assertSafeOutboundUrl(value, {
+        allowInternalHost: key === 'SAP_SERVICE_LAYER_URL',
+        label: key,
+      });
+    }
     let setting = await this.systemSettingRepository.findOne({ where: { key } });
     if (!setting) {
       setting = this.systemSettingRepository.create({ key, value });
@@ -193,7 +267,10 @@ export class BackofficeService implements OnModuleInit {
     const smtpPort = parseInt(config.smtpPort || '587', 10);
     const smtpSecure = config.smtpSecure === 'true';
     const smtpUser = config.smtpUser || 'itwindowasia@gmail.com';
-    const smtpPass = config.smtpPass || '';
+    const smtpPass =
+      !config.smtpPass || config.smtpPass.includes('****')
+        ? await this.getSettingValue('SMTP_PASS', '')
+        : config.smtpPass;
     const smtpFromName = config.smtpFromName || 'Window Asia Warranty';
     const smtpFromEmail = config.smtpFromEmail || smtpUser;
     const testEmail = config.testEmail;

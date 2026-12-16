@@ -33,6 +33,7 @@ import * as bcrypt from 'bcryptjs';
 import * as jwt from 'jsonwebtoken';
 import { ZERO_TRAINING_PRIVACY_HEADERS, sanitizeContextForPrivacy } from './privacy-dlp';
 import { AiToolsService, isMutationRequest } from './ai-tools.service';
+import { assertSafeOutboundUrl, timingSafeStringEqual } from '../common/api-security';
 
 export { ZERO_TRAINING_PRIVACY_HEADERS, sanitizeContextForPrivacy };
 
@@ -43,7 +44,7 @@ const PROTECTED_ADMIN_ACCOUNTS = new Set([
   'local_admin',
 ]);
 
-export const CIAM_FRAMEWORK_VERSION = '2.17.0';
+export const CIAM_FRAMEWORK_VERSION = '2.19.0';
 
 export const ALLOWED_CIAM_IPS = new Set([
   '157.173.219.153',
@@ -438,6 +439,13 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
 
     if (body.ciam_base_url !== undefined) {
       const cleanUrl = String(body.ciam_base_url).trim().replace(/\/+$/, '');
+      if (cleanUrl) {
+        assertSafeOutboundUrl(cleanUrl, {
+          allowInternalHost: false,
+          requireHttpsInProd: true,
+          label: 'Central IAM Base URL',
+        });
+      }
       const current = await this.getSetting('ciam_base_url');
       if (cleanUrl !== current) {
         await this.setSetting('ciam_base_url', cleanUrl, { category: 'central_iam', dataType: 'string' });
@@ -489,6 +497,9 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
 
     if (body.ciam_ad_gateway_url !== undefined) {
       const val = String(body.ciam_ad_gateway_url).trim();
+      if (val) {
+        assertSafeOutboundUrl(val, { allowInternalHost: true, label: 'AD Gateway URL' });
+      }
       const current = await this.getSetting('ciam_ad_gateway_url');
       if (val !== current) {
         await this.setSetting('ciam_ad_gateway_url', val, { category: 'central_iam', dataType: 'string' });
@@ -580,6 +591,12 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
       .trim()
       .replace(/\/+$/, '');
 
+    assertSafeOutboundUrl(baseUrl, {
+      allowInternalHost: false,
+      requireHttpsInProd: true,
+      label: 'Central IAM Base URL',
+    });
+
     const startTime = Date.now();
     const discoveryUrl = `${baseUrl}/.well-known/openid-configuration`;
 
@@ -587,6 +604,7 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
       const res = await fetch(discoveryUrl, {
         method: 'GET',
         headers: { Accept: 'application/json' },
+        redirect: 'manual',
         signal: AbortSignal.timeout(3000),
       });
 
@@ -606,6 +624,11 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
 
       const discovery = await res.json().catch(() => ({}));
       const jwksUri = discovery.jwks_uri || `${baseUrl}/.well-known/jwks.json`;
+      assertSafeOutboundUrl(jwksUri, {
+        allowInternalHost: false,
+        requireHttpsInProd: true,
+        label: 'JWKS URI',
+      });
 
       let keysFound = 0;
       let keyId: string | null = null;
@@ -614,6 +637,7 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
         const jwksRes = await fetch(jwksUri, {
           method: 'GET',
           headers: { Accept: 'application/json' },
+          redirect: 'manual',
           signal: AbortSignal.timeout(3000),
         });
         if (jwksRes.ok) {
@@ -795,6 +819,12 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
     }
     const verifier = payload.code_verifier || storedEntry?.verifier || '';
 
+    assertSafeOutboundUrl(baseUrl, {
+      allowInternalHost: false,
+      requireHttpsInProd: true,
+      label: 'Central IAM Base URL',
+    });
+
     // Step 1: Exchange Authorization Code for Tokens at Central IAM
     const tokenEndpoint = `${baseUrl}/api/v1/oauth/token`;
     const tokenParams: Record<string, string> = {
@@ -820,6 +850,7 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
           Accept: 'application/json',
         },
         body: new URLSearchParams(tokenParams).toString(),
+        redirect: 'manual',
         signal: AbortSignal.timeout(10000),
       });
 
@@ -832,6 +863,7 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
             Accept: 'application/json',
           },
           body: JSON.stringify(tokenParams),
+          redirect: 'manual',
           signal: AbortSignal.timeout(10000),
         });
       }
@@ -1062,6 +1094,7 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
     const jwksRes = await fetch(jwksUri, {
       method: 'GET',
       headers: { Accept: 'application/json' },
+      redirect: 'manual',
       signal: AbortSignal.timeout(5000),
     });
 
@@ -1170,7 +1203,11 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
     const expectedM2M = await this.getSetting('ciam_m2m_key', 'sec_proregis_mgmt_2026');
     const clientSecret = await this.getSetting('ciam_client_secret', 'sec_proregis_oauth_secret_2026');
 
-    if (!apiKeyHeader || (apiKeyHeader !== expectedM2M && apiKeyHeader !== clientSecret)) {
+    if (
+      !apiKeyHeader ||
+      (!timingSafeStringEqual(apiKeyHeader, expectedM2M) &&
+        !timingSafeStringEqual(apiKeyHeader, clientSecret))
+    ) {
       throw new UnauthorizedException('Invalid or missing X-Management-API-Key header.');
     }
 
@@ -1455,7 +1492,7 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
     const payload: Record<string, any> = {
       app_code: 'proregis',
       status: 'HEALTHY',
-      app_version: '2.17.0',
+      app_version: CIAM_FRAMEWORK_VERSION,
       framework_version: CIAM_FRAMEWORK_VERSION,
       sync_type: isFullSync ? 'FULL_SYNC' : 'HEARTBEAT',
       command_results: this.pendingCommandResults,
@@ -1469,6 +1506,11 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
     let updatedCount = 0;
 
     try {
+      assertSafeOutboundUrl(baseUrl, {
+        allowInternalHost: false,
+        requireHttpsInProd: true,
+        label: 'Central IAM Base URL',
+      });
       const res = await fetch(`${baseUrl}/api/v1/agent/heartbeat`, {
         method: 'POST',
         headers: {
@@ -1478,6 +1520,7 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
           'X-Request-Timestamp': String(Math.floor(Date.now() / 1000)),
         },
         body: JSON.stringify(payload),
+        redirect: 'manual',
         signal: AbortSignal.timeout(10000),
       });
 
@@ -1882,7 +1925,17 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
     }
 
     if (body.ai_base_url !== undefined) {
-      await this.setSetting('ai_base_url', String(body.ai_base_url).trim(), {
+      const val = String(body.ai_base_url).trim();
+      if (val) {
+        const effectiveProvider = (
+          body.ai_provider || (await this.getSetting('ai_provider', 'google'))
+        ).toLowerCase();
+        assertSafeOutboundUrl(val, {
+          allowInternalHost: effectiveProvider === 'ollama' || effectiveProvider === 'custom',
+          label: 'AI Base URL',
+        });
+      }
+      await this.setSetting('ai_base_url', val, {
         category: 'ai_copilot',
         dataType: 'string',
       });
@@ -1935,6 +1988,13 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
 
     const startTime = Date.now();
 
+    if ((provider === 'openai' || provider === 'custom' || provider === 'ollama') && baseUrl && baseUrl.trim()) {
+      assertSafeOutboundUrl(baseUrl, {
+        allowInternalHost: provider === 'ollama' || provider === 'custom',
+        label: 'AI Base URL',
+      });
+    }
+
     if (!apiKey && provider !== 'ollama') {
       return {
         status: 'error',
@@ -1956,6 +2016,7 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
           body: JSON.stringify({
             contents: [{ parts: [{ text: 'ตอบคำว่า OK สั้นๆ' }] }],
           }),
+          redirect: 'manual',
           signal: AbortSignal.timeout(10000),
         });
         const latencyMs = Date.now() - startTime;
@@ -1998,6 +2059,7 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
             messages: [{ role: 'user', content: 'Say OK' }],
             max_tokens: 10,
           }),
+          redirect: 'manual',
           signal: AbortSignal.timeout(10000),
         });
         const latencyMs = Date.now() - startTime;
@@ -2033,6 +2095,7 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
             max_tokens: 10,
             messages: [{ role: 'user', content: 'Say OK' }],
           }),
+          redirect: 'manual',
           signal: AbortSignal.timeout(10000),
         });
         const latencyMs = Date.now() - startTime;
@@ -2222,6 +2285,7 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
                 parts: [{ text: m.content }],
               })),
             }),
+            redirect: 'manual',
             signal: AbortSignal.timeout(20000),
           });
 
@@ -2233,6 +2297,12 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
             return { message: { role: 'assistant', content: answer }, tools_used: scopedTools.toolsUsed };
           }
         } else if (provider === 'openai' || provider === 'custom' || provider === 'ollama') {
+          if (baseUrl && baseUrl.trim()) {
+            assertSafeOutboundUrl(baseUrl, {
+              allowInternalHost: provider === 'ollama' || provider === 'custom',
+              label: 'AI Base URL',
+            });
+          }
           const endpoint =
             baseUrl && baseUrl.trim()
               ? `${baseUrl.trim().replace(/\/+$/, '')}/chat/completions`
@@ -2257,6 +2327,7 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
                 })),
               ],
             }),
+            redirect: 'manual',
             signal: AbortSignal.timeout(20000),
           });
           if (res.ok) {
@@ -2282,6 +2353,7 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
                 content: m.content,
               })),
             }),
+            redirect: 'manual',
             signal: AbortSignal.timeout(20000),
           });
           if (res.ok) {

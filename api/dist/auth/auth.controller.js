@@ -52,6 +52,7 @@ const typeorm_2 = require("typeorm");
 const users_service_1 = require("../users/users.service");
 const audit_service_1 = require("../audit/audit.service");
 const user_entity_1 = require("../users/user.entity");
+const api_security_1 = require("../common/api-security");
 const system_setting_entity_1 = require("../backoffice/system-setting.entity");
 const jwt_auth_guard_1 = require("./jwt-auth.guard");
 const bot_defense_1 = require("./bot-defense");
@@ -124,6 +125,7 @@ let AuthController = class AuthController {
             let adError = 'AD authentication failed';
             const rawGateway = await this.getDynamicSetting('ciam_ad_gateway_url', process.env.AD_GATEWAY_URL || 'http://172.18.0.1:3100');
             resolvedGatewayBaseUrl = rawGateway.trim().replace(/\/+$/, '');
+            (0, api_security_1.assertSafeOutboundUrl)(resolvedGatewayBaseUrl, { allowInternalHost: true, label: 'AD Gateway URL' });
             const gatewayUrl = resolvedGatewayBaseUrl.endsWith('/api/v2/login')
                 ? resolvedGatewayBaseUrl
                 : `${resolvedGatewayBaseUrl}/api/v2/login`;
@@ -149,6 +151,8 @@ let AuthController = class AuthController {
                         password: body.passwordPlain,
                         timestamp,
                     }),
+                    redirect: 'manual',
+                    signal: AbortSignal.timeout(8000),
                 });
                 if (response.ok) {
                     const data = await response.json();
@@ -179,7 +183,16 @@ let AuthController = class AuthController {
                 throw new common_1.UnauthorizedException('บัญชีผู้ใช้นี้เข้าสู่ระบบผ่าน Active Directory เท่านั้น กรุณาเลือกวิธีเข้าสู่ระบบเป็น Active Directory');
             }
             const isPasswordCorrect = await bcrypt.compare(body.passwordPlain || '', user.passwordHash);
-            const isPinCorrect = !!(user.pinCode && body.passwordPlain === user.pinCode);
+            let isPinCorrect = false;
+            if (!isPasswordCorrect && (0, users_service_1.isPinRoleAllowed)(user.role)) {
+                if (user.pinHash) {
+                    isPinCorrect = await bcrypt.compare(body.passwordPlain || '', user.pinHash);
+                }
+                else if (user.pinCode && (0, api_security_1.timingSafeStringEqual)(body.passwordPlain || '', user.pinCode)) {
+                    isPinCorrect = true;
+                    await this.usersService.migrateLegacyPinToHash(user, user.pinCode).catch(() => { });
+                }
+            }
             loginSuccess = isPasswordCorrect || isPinCorrect;
             if (!loginSuccess) {
                 await this.usersService.recordFailedAttempt(user);

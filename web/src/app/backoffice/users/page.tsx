@@ -15,6 +15,7 @@ interface UserEntry {
   mobile: string | null;
   telegramId: string | null;
   pinCode: string | null;
+  hasPinCode?: boolean;
   lastLogin: string | null;
   role: string;
   status: string;
@@ -75,6 +76,7 @@ export default function UserAdminPage() {
   const [selectedUserForPasswordPin, setSelectedUserForPasswordPin] = useState<UserEntry | null>(null);
   const [changePassword, setChangePassword] = useState("");
   const [changePin, setChangePin] = useState("");
+  const [clearChangePin, setClearChangePin] = useState(false);
   const [changeError, setChangeError] = useState("");
   const [isChangingPasswordPin, setIsChangingPasswordPin] = useState(false);
 
@@ -173,7 +175,9 @@ export default function UserAdminPage() {
           email: newEmail.trim() || null,
           mobile: newMobile.trim() || null,
           telegramId: newTelegramId.trim() || null,
-          pinCode: newPinCode.trim() || null,
+          ...(newRole !== "SYSTEM_ADMIN" && newRole !== "CRM_MANAGER" && newPinCode.trim()
+            ? { pinCode: newPinCode.trim() }
+            : {}),
           isAdAuth: newIsAdAuth,
         }),
       });
@@ -235,7 +239,9 @@ export default function UserAdminPage() {
           email: editEmail.trim() || null,
           mobile: editMobile.trim() || null,
           telegramId: editTelegramId.trim() || null,
-          pinCode: editPinCode.trim() || null,
+          ...(editRole !== "SYSTEM_ADMIN" && editRole !== "CRM_MANAGER" && editPinCode.trim()
+            ? { pinCode: editPinCode.trim() }
+            : {}),
           isAdAuth: editIsAdAuth,
         }),
       });
@@ -280,7 +286,11 @@ export default function UserAdminPage() {
         },
         body: JSON.stringify({
           passwordPlain: changePassword.trim() || undefined,
-          pinCode: changePin.trim() || null,
+          ...(clearChangePin
+            ? { pinCode: null, clearPin: true }
+            : changePin.trim()
+            ? { pinCode: changePin.trim() }
+            : {}),
         }),
       });
 
@@ -289,6 +299,7 @@ export default function UserAdminPage() {
         setShowPasswordPinModal(false);
         setChangePassword("");
         setChangePin("");
+        setClearChangePin(false);
         setSelectedUserForPasswordPin(null);
         fetchUsers();
         alert("ปรับปรุงข้อมูลรหัสผ่านและ PIN Code เรียบร้อยแล้ว!");
@@ -325,7 +336,6 @@ export default function UserAdminPage() {
           email: user.email,
           mobile: user.mobile,
           telegramId: user.telegramId,
-          pinCode: user.pinCode,
           isAdAuth: user.isAdAuth,
         }),
       });
@@ -726,7 +736,7 @@ export default function UserAdminPage() {
                             setEditEmail(user.email || "");
                             setEditMobile(user.mobile || "");
                             setEditTelegramId(user.telegramId || "");
-                            setEditPinCode(user.pinCode || "");
+                            setEditPinCode("");
                             setEditIsAdAuth(user.isAdAuth || false);
                             setUpdateError("");
                           }}
@@ -741,7 +751,8 @@ export default function UserAdminPage() {
                           onClick={() => {
                             setSelectedUserForPasswordPin(user);
                             setChangePassword("");
-                            setChangePin(user.pinCode || "");
+                            setChangePin("");
+                            setClearChangePin(false);
                             setChangeError("");
                             setShowPasswordPinModal(true);
                           }}
@@ -905,14 +916,20 @@ export default function UserAdminPage() {
 
                 <div className="flex flex-col gap-1.5">
                   <label className="text-xs font-bold text-on-surface-variant uppercase">Quick PIN Code (6 หลัก)</label>
-                  <input
-                    type="text"
-                    maxLength={6}
-                    value={newPinCode}
-                    onChange={(e) => setNewPinCode(e.target.value.replace(/\D/g, ''))}
-                    placeholder="เช่น 123456"
-                    className="w-full h-11 px-3 bg-surface-container-low border border-outline-variant rounded-lg text-sm outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-all font-mono font-bold"
-                  />
+                  {newRole === "SYSTEM_ADMIN" || newRole === "CRM_MANAGER" ? (
+                    <div className="w-full h-11 px-3 bg-slate-100 border border-outline-variant rounded-lg text-[11px] text-outline flex items-center">
+                      PIN ใช้ได้เฉพาะ Role หน้างานเท่านั้น (OWASP API2)
+                    </div>
+                  ) : (
+                    <input
+                      type="text"
+                      maxLength={6}
+                      value={newPinCode}
+                      onChange={(e) => setNewPinCode(e.target.value.replace(/\D/g, ''))}
+                      placeholder="เช่น 123456"
+                      className="w-full h-11 px-3 bg-surface-container-low border border-outline-variant rounded-lg text-sm outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-all font-mono font-bold"
+                    />
+                  )}
                 </div>
 
                 <div className="flex flex-col gap-1.5 col-span-1 sm:col-span-2 pt-2">
@@ -1060,14 +1077,20 @@ export default function UserAdminPage() {
 
                 <div className="flex flex-col gap-1.5">
                   <label className="text-xs font-bold text-on-surface-variant uppercase">Quick PIN Code (6 หลัก)</label>
-                  <input
-                    type="text"
-                    maxLength={6}
-                    value={editPinCode}
-                    onChange={(e) => setEditPinCode(e.target.value.replace(/\D/g, ''))}
-                    placeholder="ใส่ PIN 6 หลัก"
-                    className="w-full h-11 px-3 bg-surface-container-low border border-outline-variant rounded-lg text-sm outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-all font-mono font-bold"
-                  />
+                  {editRole === "SYSTEM_ADMIN" || editRole === "CRM_MANAGER" ? (
+                    <div className="w-full h-11 px-3 bg-slate-100 border border-outline-variant rounded-lg text-[11px] text-outline flex items-center">
+                      PIN ใช้ได้เฉพาะ Role หน้างานเท่านั้น (OWASP API2)
+                    </div>
+                  ) : (
+                    <input
+                      type="text"
+                      maxLength={6}
+                      value={editPinCode}
+                      onChange={(e) => setEditPinCode(e.target.value.replace(/\D/g, ''))}
+                      placeholder={editingUser.hasPinCode ? "ตั้ง PIN ไว้แล้ว (เว้นว่างหากไม่เปลี่ยน)" : "เว้นว่างหากไม่ต้องการเปลี่ยน PIN"}
+                      className="w-full h-11 px-3 bg-surface-container-low border border-outline-variant rounded-lg text-sm outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-all font-mono font-bold"
+                    />
+                  )}
                 </div>
 
                 <div className="flex flex-col gap-1.5 col-span-1 sm:col-span-2 pt-2">
@@ -1170,14 +1193,42 @@ export default function UserAdminPage() {
 
               <div className="flex flex-col gap-1.5">
                 <label className="text-xs font-bold text-on-surface-variant uppercase">Quick PIN Code (6 หลัก)</label>
-                <input
-                  type="text"
-                  maxLength={6}
-                  value={changePin}
-                  onChange={(e) => setChangePin(e.target.value.replace(/\D/g, ''))}
-                  placeholder="ตัวเลข 6 หลัก (เว้นว่างไว้เพื่อลบ PIN)"
-                  className="w-full h-11 px-3 bg-surface-container-low border border-outline-variant rounded-lg text-sm outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-all font-mono font-bold"
-                />
+                {selectedUserForPasswordPin.role === "SYSTEM_ADMIN" ||
+                selectedUserForPasswordPin.role === "CRM_MANAGER" ? (
+                  <div className="w-full h-11 px-3 bg-slate-100 border border-outline-variant rounded-lg text-[11px] text-outline flex items-center">
+                    PIN ใช้ได้เฉพาะ Role หน้างานเท่านั้น (OWASP API2)
+                  </div>
+                ) : (
+                  <>
+                    <input
+                      type="text"
+                      maxLength={6}
+                      disabled={clearChangePin}
+                      value={changePin}
+                      onChange={(e) => setChangePin(e.target.value.replace(/\D/g, ''))}
+                      placeholder={
+                        selectedUserForPasswordPin.hasPinCode
+                          ? "ตั้ง PIN ไว้แล้ว (กรอกใหม่เพื่อเปลี่ยน)"
+                          : "ตัวเลข 6 หลัก (เว้นว่างหากไม่ตั้ง/ไม่เปลี่ยน)"
+                      }
+                      className="w-full h-11 px-3 bg-surface-container-low border border-outline-variant rounded-lg text-sm outline-none focus:border-secondary focus:ring-1 focus:ring-secondary transition-all font-mono font-bold disabled:opacity-50"
+                    />
+                    {selectedUserForPasswordPin.hasPinCode && (
+                      <label className="flex items-center gap-2 text-xs text-rose-700 font-semibold cursor-pointer mt-1">
+                        <input
+                          type="checkbox"
+                          checked={clearChangePin}
+                          onChange={(e) => {
+                            setClearChangePin(e.target.checked);
+                            if (e.target.checked) setChangePin("");
+                          }}
+                          className="w-3.5 h-3.5 rounded"
+                        />
+                        <span>ลบ PIN Code เดิมออกจากบัญชีนี้</span>
+                      </label>
+                    )}
+                  </>
+                )}
               </div>
 
               {changeError && (

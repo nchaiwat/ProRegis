@@ -48,6 +48,9 @@ export class User {
   @Column({ name: 'pin_code', type: 'varchar', length: 6, nullable: true })
   pinCode: string | null;
 
+  @Column({ name: 'pin_hash', type: 'varchar', length: 255, nullable: true })
+  pinHash: string | null;
+
   @Column({ name: 'last_login', type: 'timestamp', nullable: true })
   lastLogin: Date | null;
 

@@ -30,19 +30,20 @@
 
 ---
 
-## 2. สรุปสถาปัตยกรรม Central IAM Integration (v2.17.0 Standard)
+## 2. สรุปสถาปัตยกรรม Central IAM Integration (v2.19.0 Standard)
 
-ระบบหลังบ้าน ProRegis เชื่อมต่อกับ **Window Asia Central IAM (`https://ciam.windowasia.com`)** ตามมาตรฐาน **Enterprise Central IAM Integration for Spoke Applications v2.17.0** ครบถ้วน (Mode A Cloud Two-Way พร้อม Hybrid Mode C Heartbeat Worker และ In-App System Blueprint):
+ระบบหลังบ้าน ProRegis เชื่อมต่อกับ **Window Asia Central IAM (`https://ciam.windowasia.com`)** ตามมาตรฐาน **Enterprise Central IAM Integration for Spoke Applications v2.19.0** ครบถ้วน (Mode A Cloud Two-Way พร้อม Hybrid Mode C Heartbeat Worker, OWASP API Top 10 และ Entry-Origin-Aware Logout):
 
-### 2.1 มาตรฐาน v2.17.0 ล่าสุด (ครอบคลุม v2.13.0 – v2.17.0)
+### 2.1 มาตรฐาน v2.19.0 ล่าสุด (ครอบคลุม v2.13.0 – v2.19.0)
 1. **One-Way Active Directory Governance:** Central IAM ไม่สร้างบัญชีบน AD โดย AD เป็นแหล่งข้อมูลหลักแบบทางเดียว บัญชีพนักงานที่สร้างบน ProRegis พร้อม `isAdAuth: true` จะถูกจับคู่เข้ากับ AD อัตโนมัติในรอบซิงก์
 2. **Local Account Password Provisioning (`password`, `must_change_password`):** เมื่อ CIAM สร้าง Local Account (`use_ad_auth: false`) แล้วจ่ายสิทธิ์มายัง ProRegis ระบบจะรับรหัสผ่านเริ่มต้นนำไป Hash ด้วย `bcrypt` ลง DB ทันที พร้อมตั้ง `mustChangePassword = true` เพื่อรองรับการ Login ตรงด้วยฟอร์ม Local ควบคู่กับ SSO
-3. **Framework Version Compliance Handshake (`framework_version: "2.17.0"`):** ส่งเวอร์ชันกำกับใน `GET /api/v1/directory/accounts` (พร้อม Header `X-CIAM-Framework-Version: 2.17.0`), `GET /api/auth/sso/config`, และ `POST /api/v1/agent/heartbeat`
+3. **Framework Version Compliance Handshake (`framework_version: "2.19.0"`):** ส่งเวอร์ชันกำกับใน `GET /api/v1/directory/accounts` (พร้อม Header `X-CIAM-Framework-Version: 2.19.0`), `GET /api/auth/sso/config`, และ `POST /api/v1/agent/heartbeat`
 4. **Directory Route Aliases & Fallbacks:** รองรับทั้ง `/api/v1/directory/accounts` และ `/api/directory/accounts`
 5. **Corporate IP Whitelist & Header Extraction Guard:** ตรวจสอบ IP Whitelist (`157.173.219.153` CIAM VPS ฯลฯ) โดยอ่าน Header ตามลำดับ: `x-ciam-origin-ip` &rarr; `x-origin-ip` &rarr; `cf-connecting-ip` &rarr; `x-forwarded-for`
 6. **Zero-Trust Cross-App Idle Session Timeout & Coordinated SSO Logout (Group H - v2.17.0):** จัดเก็บ `ciam_idle_timeout_minutes` (default `30` นาที) และ `ciam_idle_warning_seconds` (default `60` วินาที) พร้อม Frontend Hook/Modal, Global `401 X-Session-Expired: idle_timeout` Interceptor, Coordinated Logout ผ่าน `{ciam_base_url}/api/v1/oauth/logout?full_logout=1&reason=idle_timeout`, และการแนบ `prompt=login&reason=idle_timeout` เมื่อ Re-Login ด้วย SSO
 7. **Clock-Skew-Proof Bot Defense & Mandatory Audit IP (v2.16.0):** Layer 3 ใช้ Server-Signed HMAC Challenge (`GET /api/v1/auth/login-challenge`, >= 350ms, Header `X-Challenge-Expired: 1`) พร้อม Password Manager attributes และ `transaction_logs.ip_address VARCHAR(50) NOT NULL DEFAULT '127.0.0.1 (SYSTEM)'`
 8. **AI Copilot Read-Only Tools, MCP SSE & In-App System Blueprint (v2.16.0):** เชื่อม Read-Only Analytics Tools ตาม RBAC + Central IAM MCP SSE + DLP Headers (`store: false`) และแท็บ System Blueprint (`docs/blueprint/*.md` + `GET /api/v1/system/blueprint` + กฎ `No Doc, No Done`)
+9. **OWASP API Security Top 10 & Entry-Origin-Aware Logout (v2.18.0 – v2.19.0):** บังคับ CORS Allowlist, Payload Limits (`2MB`/`10MB`), Security Headers, SSRF Guard, Constant-Time M2M Compare, Operational PIN Hash (`pin_hash` เฉพาะ Role หน้างาน), BOPLA Masking และ Entry-Origin-Aware Logout (`local` vs `sso/direct` vs `sso/portal`)
 
 ### 2.2 การกำหนดสิทธิ์เริ่มต้น (Principle of Least Privilege)
 - เมื่อพนักงานล็อกอินผ่าน SSO ครั้งแรก (JIT Auto-Provisioning) หรือถูกสร้างผ่าน Directory Sync / Reconcile จาก CIAM:

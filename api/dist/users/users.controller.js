@@ -17,6 +17,7 @@ const common_1 = require("@nestjs/common");
 const users_service_1 = require("./users.service");
 const jwt_auth_guard_1 = require("../auth/jwt-auth.guard");
 const roles_guard_1 = require("../auth/roles.guard");
+const api_security_1 = require("../common/api-security");
 let UsersController = class UsersController {
     usersService;
     constructor(usersService) {
@@ -34,7 +35,8 @@ let UsersController = class UsersController {
             email: u.email,
             mobile: u.mobile,
             telegramId: u.telegramId,
-            pinCode: u.pinCode,
+            pinCode: null,
+            hasPinCode: Boolean(u.pinHash || u.pinCode),
             lastLogin: u.lastLogin,
             role: u.role,
             status: u.status,
@@ -73,13 +75,14 @@ let UsersController = class UsersController {
         };
     }
     async updatePasswordAndPin(id, body) {
-        await this.usersService.updateUserPasswordAndPin(id, body.passwordPlain, body.pinCode);
+        await this.usersService.updateUserPasswordAndPin(id, body.passwordPlain, body.pinCode, false, Boolean(body.clearPin));
         return {
             success: true,
             message: 'ปรับปรุงรหัสผ่านและ PIN Code เรียบร้อยแล้ว',
         };
     }
-    async testTelegram(id) {
+    async testTelegram(id, req, res) {
+        (0, api_security_1.enforceEndpointRateLimit)(req, res, 'test_telegram', 10, 60_000);
         const user = await this.usersService.findById(id);
         if (!user) {
             throw new common_1.NotFoundException('ไม่พบผู้ใช้ที่ระบุ');
@@ -148,8 +151,10 @@ __decorate([
 __decorate([
     (0, common_1.Post)(':id/test-telegram'),
     __param(0, (0, common_1.Param)('id')),
+    __param(1, (0, common_1.Req)()),
+    __param(2, (0, common_1.Res)({ passthrough: true })),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [String]),
+    __metadata("design:paramtypes", [String, Object, Object]),
     __metadata("design:returntype", Promise)
 ], UsersController.prototype, "testTelegram", null);
 __decorate([

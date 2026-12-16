@@ -18,6 +18,7 @@ const crm_service_1 = require("./crm.service");
 const audit_service_1 = require("../audit/audit.service");
 const jwt_auth_guard_1 = require("../auth/jwt-auth.guard");
 const roles_guard_1 = require("../auth/roles.guard");
+const api_security_1 = require("../common/api-security");
 let CrmController = class CrmController {
     crmService;
     auditService;
@@ -45,6 +46,7 @@ let CrmController = class CrmController {
         return registration;
     }
     async exportCsv(body, req, res) {
+        (0, api_security_1.enforceEndpointRateLimit)(req, res, 'crm_export', 10, 60_000);
         const actor = req.user?.username || 'unknown';
         const ipAddress = req.headers['x-forwarded-for']?.split(',')[0]?.trim() ||
             req.socket?.remoteAddress ||

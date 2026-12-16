@@ -19,6 +19,7 @@ const audit_service_1 = require("../audit/audit.service");
 const jwt_auth_guard_1 = require("../auth/jwt-auth.guard");
 const roles_guard_1 = require("../auth/roles.guard");
 const bot_defense_1 = require("../auth/bot-defense");
+const api_security_1 = require("../common/api-security");
 function extractClientIp(req) {
     const raw = req.headers['x-ciam-origin-ip'] ||
         req.headers['x-origin-ip'] ||
@@ -85,19 +86,22 @@ let CiamSsoAuthController = class CiamSsoAuthController {
         this.ciamService = ciamService;
         this.auditService = auditService;
     }
-    async ssoLoginRedirect(res, prompt, reason) {
+    async ssoLoginRedirect(res, prompt, reason, launch) {
         const qs = new URLSearchParams();
         if (prompt && prompt.trim())
             qs.set('prompt', prompt.trim());
         if (reason && reason.trim())
             qs.set('reason', reason.trim());
+        if (launch && launch.trim())
+            qs.set('launch', launch.trim());
         const queryStr = qs.toString();
         return res.redirect(`/auth/start${queryStr ? `?${queryStr}` : ''}`);
     }
     async getSsoConfig() {
         return this.ciamService.getSsoConfig();
     }
-    async getAuthorizeUrl(body) {
+    async getAuthorizeUrl(body, req, res) {
+        (0, api_security_1.enforceEndpointRateLimit)(req, res, 'sso_authorize', 30, 60_000);
         return this.ciamService.createAuthorizeUrl(body?.redirect_uri, {
             prompt: body?.prompt,
             reason: body?.reason,
@@ -132,8 +136,9 @@ __decorate([
     __param(0, (0, common_1.Res)()),
     __param(1, (0, common_1.Query)('prompt')),
     __param(2, (0, common_1.Query)('reason')),
+    __param(3, (0, common_1.Query)('launch')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, String, String]),
+    __metadata("design:paramtypes", [Object, String, String, String]),
     __metadata("design:returntype", Promise)
 ], CiamSsoAuthController.prototype, "ssoLoginRedirect", null);
 __decorate([
@@ -146,8 +151,10 @@ __decorate([
     (0, common_1.Post)('authorize-url'),
     (0, common_1.HttpCode)(common_1.HttpStatus.OK),
     __param(0, (0, common_1.Body)()),
+    __param(1, (0, common_1.Req)()),
+    __param(2, (0, common_1.Res)({ passthrough: true })),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object]),
+    __metadata("design:paramtypes", [Object, Object, Object]),
     __metadata("design:returntype", Promise)
 ], CiamSsoAuthController.prototype, "getAuthorizeUrl", null);
 __decorate([
@@ -282,11 +289,13 @@ let AiCopilotController = class AiCopilotController {
     async testAiConnection(body) {
         return this.ciamService.testAiConnection(body);
     }
-    async chat(body, req) {
+    async chat(body, req, res) {
+        const username = req.user?.username || 'anonymous';
+        (0, api_security_1.enforceEndpointRateLimit)(req, res, 'ai_chat', 20, 60_000, username);
         return this.ciamService.chatWithCopilot(body?.messages || [], req.user);
     }
     async getTransactionLogs(limit) {
-        const parsedLimit = limit ? parseInt(limit, 10) : 100;
+        const parsedLimit = (0, api_security_1.clampPagination)(limit, 100, 1, 500);
         const logs = await this.auditService.getTransactionLogs(parsedLimit);
         return { logs };
     }
@@ -326,8 +335,9 @@ __decorate([
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
     __param(0, (0, common_1.Body)()),
     __param(1, (0, common_1.Req)()),
+    __param(2, (0, common_1.Res)({ passthrough: true })),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object, Object]),
+    __metadata("design:paramtypes", [Object, Object, Object]),
     __metadata("design:returntype", Promise)
 ], AiCopilotController.prototype, "chat", null);
 __decorate([

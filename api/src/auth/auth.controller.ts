@@ -1,9 +1,10 @@
 import { Controller, Get, Post, Body, Req, Res, HttpCode, HttpStatus, UnauthorizedException, BadRequestException, UseGuards } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { UsersService, isPasswordExpired, validatePasswordComplexity } from '../users/users.service';
+import { UsersService, isPasswordExpired, validatePasswordComplexity, isPinRoleAllowed } from '../users/users.service';
 import { AuditService } from '../audit/audit.service';
 import { UserStatus } from '../users/user.entity';
+import { assertSafeOutboundUrl, timingSafeStringEqual } from '../common/api-security';
 import { SystemSetting } from '../backoffice/system-setting.entity';
 import {
   JwtAuthGuard,
@@ -161,6 +162,7 @@ export class AuthController {
         process.env.AD_GATEWAY_URL || 'http://172.18.0.1:3100',
       );
       resolvedGatewayBaseUrl = rawGateway.trim().replace(/\/+$/, '');
+      assertSafeOutboundUrl(resolvedGatewayBaseUrl, { allowInternalHost: true, label: 'AD Gateway URL' });
       const gatewayUrl = resolvedGatewayBaseUrl.endsWith('/api/v2/login')
         ? resolvedGatewayBaseUrl
         : `${resolvedGatewayBaseUrl}/api/v2/login`;
@@ -191,6 +193,8 @@ export class AuthController {
             password: body.passwordPlain,
             timestamp,
           }),
+          redirect: 'manual',
+          signal: AbortSignal.timeout(8000),
         });
 
         if (response.ok) {
@@ -242,7 +246,15 @@ export class AuthController {
       }
 
       const isPasswordCorrect = await bcrypt.compare(body.passwordPlain || '', user.passwordHash);
-      const isPinCorrect = !!(user.pinCode && body.passwordPlain === user.pinCode);
+      let isPinCorrect = false;
+      if (!isPasswordCorrect && isPinRoleAllowed(user.role)) {
+        if (user.pinHash) {
+          isPinCorrect = await bcrypt.compare(body.passwordPlain || '', user.pinHash);
+        } else if (user.pinCode && timingSafeStringEqual(body.passwordPlain || '', user.pinCode)) {
+          isPinCorrect = true;
+          await this.usersService.migrateLegacyPinToHash(user, user.pinCode).catch(() => {});
+        }
+      }
       loginSuccess = isPasswordCorrect || isPinCorrect;
 
       if (!loginSuccess) {

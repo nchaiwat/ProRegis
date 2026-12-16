@@ -18,6 +18,7 @@ const typeorm_1 = require("@nestjs/typeorm");
 const typeorm_2 = require("typeorm");
 const registration_entity_1 = require("../registration/registration.entity");
 const production_order_entity_1 = require("../production-order/production-order.entity");
+const api_security_1 = require("../common/api-security");
 class CrmFilterDto {
     page;
     limit;
@@ -55,8 +56,8 @@ let CrmService = class CrmService {
         return `${address.substring(0, 10)}... (ข้อมูลที่อยู่ถูกพรางสิทธิ์)`;
     }
     async getRegistrations(filters) {
-        const page = filters.page ? parseInt(filters.page, 10) : 1;
-        const limit = filters.limit ? parseInt(filters.limit, 10) : 10;
+        const page = (0, api_security_1.clampPagination)(filters.page, 1, 1, 100000);
+        const limit = (0, api_security_1.clampPagination)(filters.limit, 10, 1, 100);
         const skip = (page - 1) * limit;
         const phoneQb = this.registrationRepository
             .createQueryBuilder('reg')

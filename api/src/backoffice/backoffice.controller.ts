@@ -16,6 +16,7 @@ import type { Response, Request } from 'express';
 import { BackofficeService } from './backoffice.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard, Roles } from '../auth/roles.guard';
+import { clampPagination, enforceEndpointRateLimit } from '../common/api-security';
 
 @Controller(['backoffice', 'api/backoffice'])
 export class BackofficeController {
@@ -33,6 +34,7 @@ export class BackofficeController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
+    enforceEndpointRateLimit(req, res, 'qr_generate', 15, 60_000);
     const actor = (req as any).user?.username || 'unknown';
     const ipAddress =
       (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
@@ -91,7 +93,7 @@ export class BackofficeController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('SYSTEM_ADMIN')
   async getLogs(@Query('limit') limit?: string) {
-    const parsedLimit = limit ? parseInt(limit, 10) : 100;
+    const parsedLimit = clampPagination(limit, 100, 1, 500);
     const logs = await this.backofficeService.getLogs(parsedLimit);
     return { logs };
   }
@@ -103,16 +105,27 @@ export class BackofficeController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('SYSTEM_ADMIN')
   async getAuthLogs(@Query('limit') limit?: string) {
-    const parsedLimit = limit ? parseInt(limit, 10) : 100;
+    const parsedLimit = clampPagination(limit, 100, 1, 500);
     const logs = await this.backofficeService.getAuthLogs(parsedLimit);
     return { logs };
+  }
+
+  // -------------------------------------------------------------------------
+  // GET /backoffice/ui-config - Lightweight UI mode config for all backoffice roles
+  // -------------------------------------------------------------------------
+  @Get('ui-config')
+  @UseGuards(JwtAuthGuard)
+  async getUiConfig() {
+    const qrMode = await this.backofficeService.getSettingValue('QR_CODE_MODE', 'STATIC');
+    return { success: true, qrMode };
   }
 
   // -------------------------------------------------------------------------
   // GET /backoffice/next-sequence?docNum=xxx
   // -------------------------------------------------------------------------
   @Get('next-sequence')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SYSTEM_ADMIN', 'QR_GENERATOR')
   async getNextSequence(@Query('docNum') docNum: string) {
     if (!docNum || !/^\d{9}$/.test(docNum)) {
       return { success: false, error: 'DocNum ต้องเป็นตัวเลข 9 หลัก' };
@@ -125,7 +138,8 @@ export class BackofficeController {
   // GET /backoffice/dashboard-summary?startDate=xxx&endDate=yyy
   // -------------------------------------------------------------------------
   @Get('dashboard-summary')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SYSTEM_ADMIN', 'CRM_MANAGER')
   async getDashboardSummary(
     @Query('startDate') startDate?: string,
     @Query('endDate') endDate?: string,
@@ -138,7 +152,8 @@ export class BackofficeController {
   // GET /backoffice/production-tracker
   // -------------------------------------------------------------------------
   @Get('production-tracker')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SYSTEM_ADMIN', 'QR_GENERATOR', 'CRM_MANAGER')
   async getProductionTracker(@Query('mode') mode?: 'STATIC' | 'DYNAMIC') {
     const data = await this.backofficeService.getProductionTrackerList(mode);
     return { success: true, data };
@@ -149,7 +164,8 @@ export class BackofficeController {
   // -------------------------------------------------------------------------
   @Post('check-product')
   @HttpCode(200)
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SYSTEM_ADMIN', 'QR_GENERATOR', 'CRM_MANAGER', 'IMAGE_EDITOR')
   async checkProduct(@Body() body: { token?: string; label?: string; registrationId?: string }) {
     return this.backofficeService.checkProduct(body.token, body.label, body.registrationId);
   }
@@ -179,7 +195,8 @@ export class BackofficeController {
   // GET /backoffice/lot-summary/:docNum
   // -------------------------------------------------------------------------
   @Get('lot-summary/:docNum')
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SYSTEM_ADMIN', 'QR_GENERATOR', 'CRM_MANAGER', 'IMAGE_EDITOR')
   async getLotSummary(@Param('docNum') docNum: string) {
     return this.backofficeService.getLotSummary(docNum);
   }
@@ -201,7 +218,7 @@ export class BackofficeController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('SYSTEM_ADMIN')
   async updateSettings(@Body() body: { key: string; value: string }) {
-    if (!body.key || !body.value) {
+    if (!body.key || body.value === undefined || body.value === null) {
       throw new BadRequestException('Key and Value are required');
     }
     await this.backofficeService.updateSystemSetting(body.key, body.value);
@@ -211,18 +228,23 @@ export class BackofficeController {
   @Post('settings/test-email')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('SYSTEM_ADMIN')
-  async testEmailSettings(@Body() body: {
-    smtpHost: string;
-    smtpPort: string;
-    smtpSecure: string;
-    smtpUser: string;
-    smtpPass: string;
-    smtpFromName: string;
-    smtpFromEmail: string;
-    testEmail: string;
-    subject?: string;
-    bodyTemplate?: string;
-  }) {
+  async testEmailSettings(
+    @Body() body: {
+      smtpHost: string;
+      smtpPort: string;
+      smtpSecure: string;
+      smtpUser: string;
+      smtpPass: string;
+      smtpFromName: string;
+      smtpFromEmail: string;
+      testEmail: string;
+      subject?: string;
+      bodyTemplate?: string;
+    },
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    enforceEndpointRateLimit(req, res, 'test_email', 10, 60_000);
     return this.backofficeService.testSmtpSetting(body);
   }
 

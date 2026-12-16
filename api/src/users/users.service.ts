@@ -8,6 +8,10 @@ import * as bcrypt from 'bcryptjs';
 
 export const LOCAL_PASSWORD_EXPIRY_DAYS = 90;
 
+export function isPinRoleAllowed(role: UserRole): boolean {
+  return role !== UserRole.SYSTEM_ADMIN && role !== UserRole.CRM_MANAGER;
+}
+
 export function validatePasswordComplexity(password: string, username?: string): string | null {
   if (!password) {
     return 'กรุณาระบุรหัสผ่าน';
@@ -228,11 +232,18 @@ export class UsersService implements OnApplicationBootstrap {
       throw new BadRequestException('รหัสผ่านต้องมีความยาวไม่น้อยกว่า 8 ตัวอักษร');
     }
     
-    // Validate PIN Code if provided
-    if (pinCode && !/^\d{6}$/.test(pinCode)) {
-      throw new BadRequestException('PIN Code ต้องเป็นตัวเลข 6 หลักเท่านั้น');
+    // Validate PIN Code if provided (OWASP API2: operational roles only, stored as bcrypt hash)
+    let pinHash: string | null = null;
+    if (pinCode && pinCode.trim()) {
+      if (!isPinRoleAllowed(role)) {
+        throw new BadRequestException('ไม่อนุญาตให้ตั้ง PIN Code สำหรับบทบาทผู้ดูแลระบบหรือผู้จัดการ (Admin/Manager)');
+      }
+      if (!/^\d{6}$/.test(pinCode.trim())) {
+        throw new BadRequestException('PIN Code ต้องเป็นตัวเลข 6 หลักเท่านั้น');
+      }
+      pinHash = await bcrypt.hash(pinCode.trim(), 10);
     }
-    
+
     const passwordHash = await bcrypt.hash(passwordPlain, 10);
     const now = new Date();
     const newUser = this.userRepository.create({
@@ -246,7 +257,8 @@ export class UsersService implements OnApplicationBootstrap {
       email: email || null,
       mobile: mobile || null,
       telegramId: telegramId || null,
-      pinCode: pinCode || null,
+      pinCode: null,
+      pinHash,
       isAdAuth: isAdAuth || false,
       passwordChangedAt: now,
       mustChangePassword: false,
@@ -267,6 +279,7 @@ export class UsersService implements OnApplicationBootstrap {
       mobile: string | null;
       telegramId: string | null;
       pinCode?: string | null;
+      clearPin?: boolean;
       isAdAuth?: boolean;
     },
   ): Promise<User> {
@@ -275,9 +288,19 @@ export class UsersService implements OnApplicationBootstrap {
       throw new NotFoundException('ไม่พบผู้ใช้ที่ระบุ');
     }
 
-    // Validate PIN Code if provided
-    if (data.pinCode && !/^\d{6}$/.test(data.pinCode)) {
-      throw new BadRequestException('PIN Code ต้องเป็นตัวเลข 6 หลักเท่านั้น');
+    const nextRole = data.role;
+    if (data.pinCode && data.pinCode.trim()) {
+      if (!isPinRoleAllowed(nextRole)) {
+        throw new BadRequestException('ไม่อนุญาตให้ตั้ง PIN Code สำหรับบทบาทผู้ดูแลระบบหรือผู้จัดการ (Admin/Manager)');
+      }
+      if (!/^\d{6}$/.test(data.pinCode.trim())) {
+        throw new BadRequestException('PIN Code ต้องเป็นตัวเลข 6 หลักเท่านั้น');
+      }
+      user.pinHash = await bcrypt.hash(data.pinCode.trim(), 10);
+      user.pinCode = null;
+    } else if (data.clearPin || !isPinRoleAllowed(nextRole)) {
+      user.pinHash = null;
+      user.pinCode = null;
     }
 
     user.role = data.role;
@@ -288,7 +311,6 @@ export class UsersService implements OnApplicationBootstrap {
     user.email = data.email || null;
     user.mobile = data.mobile || null;
     user.telegramId = data.telegramId || null;
-    user.pinCode = data.pinCode || null;
     user.isAdAuth = data.isAdAuth !== undefined ? data.isAdAuth : user.isAdAuth;
 
     if (data.status === UserStatus.ACTIVE) {
@@ -304,6 +326,7 @@ export class UsersService implements OnApplicationBootstrap {
     passwordPlain?: string,
     pinCode?: string | null,
     isPasswordCachedFromAd = false,
+    clearPin = false,
   ): Promise<User> {
     const user = await this.findById(id);
     if (!user) {
@@ -325,14 +348,27 @@ export class UsersService implements OnApplicationBootstrap {
       user.mustChangePassword = false;
     }
 
-    if (pinCode !== undefined) {
-      if (pinCode && !/^\d{6}$/.test(pinCode)) {
+    if (clearPin || pinCode === null) {
+      user.pinHash = null;
+      user.pinCode = null;
+    } else if (pinCode !== undefined && pinCode.trim() !== '') {
+      if (!isPinRoleAllowed(user.role)) {
+        throw new BadRequestException('ไม่อนุญาตให้ตั้ง PIN Code สำหรับบทบาทผู้ดูแลระบบหรือผู้จัดการ (Admin/Manager)');
+      }
+      if (!/^\d{6}$/.test(pinCode.trim())) {
         throw new BadRequestException('PIN Code ต้องเป็นตัวเลข 6 หลักเท่านั้น');
       }
-      user.pinCode = pinCode || null;
+      user.pinHash = await bcrypt.hash(pinCode.trim(), 10);
+      user.pinCode = null;
     }
 
     return this.userRepository.save(user);
+  }
+
+  async migrateLegacyPinToHash(user: User, plainPin: string): Promise<void> {
+    user.pinHash = await bcrypt.hash(plainPin, 10);
+    user.pinCode = null;
+    await this.userRepository.save(user);
   }
 
   async deleteUser(id: string): Promise<void> {

@@ -8,6 +8,7 @@ import { TransactionLog } from '../audit/transaction-log.entity';
 import { User, UserRole, UserStatus } from '../users/user.entity';
 import { UsersService, isPasswordExpired } from '../users/users.service';
 import { sanitizeContextForPrivacy, ZERO_TRAINING_PRIVACY_HEADERS } from './privacy-dlp';
+import { assertSafeOutboundUrl } from '../common/api-security';
 
 export const ALLOWED_READ_ONLY_TOOLS = [
   'proregis_warranty_overview',
@@ -299,6 +300,11 @@ export class AiToolsService {
     }
 
     const baseUrl = config.ciamBaseUrl.trim().replace(/\/+$/, '');
+    assertSafeOutboundUrl(baseUrl, {
+      allowInternalHost: false,
+      requireHttpsInProd: true,
+      label: 'Central IAM Base URL',
+    });
     const sseUrl = `${baseUrl}/api/v1/mcp/sse`;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 5000);
@@ -311,6 +317,7 @@ export class AiToolsService {
           Authorization: `Bearer ${config.m2mKey}`,
           ...ZERO_TRAINING_PRIVACY_HEADERS,
         },
+        redirect: 'manual',
         signal: controller.signal,
       });
 
@@ -343,6 +350,11 @@ export class AiToolsService {
       if (!postEndpoint) {
         postEndpoint = `${baseUrl}/api/v1/mcp/messages`;
       }
+      assertSafeOutboundUrl(postEndpoint, {
+        allowInternalHost: false,
+        requireHttpsInProd: true,
+        label: 'MCP Post Endpoint',
+      });
 
       const rpcRes = await fetch(postEndpoint, {
         method: 'POST',
@@ -357,6 +369,7 @@ export class AiToolsService {
           method: 'tools/call',
           params: { name: toolName, arguments: args || {} },
         }),
+        redirect: 'manual',
         signal: controller.signal,
       });
 

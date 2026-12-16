@@ -26,6 +26,7 @@ const transaction_log_entity_1 = require("../audit/transaction-log.entity");
 const user_entity_1 = require("../users/user.entity");
 const users_service_1 = require("../users/users.service");
 const privacy_dlp_1 = require("./privacy-dlp");
+const api_security_1 = require("../common/api-security");
 exports.ALLOWED_READ_ONLY_TOOLS = [
     'proregis_warranty_overview',
     'proregis_production_summary',
@@ -284,6 +285,11 @@ let AiToolsService = AiToolsService_1 = class AiToolsService {
             return { ok: false, error: 'Missing ciam_base_url or ciam_m2m_key' };
         }
         const baseUrl = config.ciamBaseUrl.trim().replace(/\/+$/, '');
+        (0, api_security_1.assertSafeOutboundUrl)(baseUrl, {
+            allowInternalHost: false,
+            requireHttpsInProd: true,
+            label: 'Central IAM Base URL',
+        });
         const sseUrl = `${baseUrl}/api/v1/mcp/sse`;
         const controller = new AbortController();
         const timeout = setTimeout(() => controller.abort(), 5000);
@@ -295,6 +301,7 @@ let AiToolsService = AiToolsService_1 = class AiToolsService {
                     Authorization: `Bearer ${config.m2mKey}`,
                     ...privacy_dlp_1.ZERO_TRAINING_PRIVACY_HEADERS,
                 },
+                redirect: 'manual',
                 signal: controller.signal,
             });
             if (!sseRes.ok || !sseRes.body) {
@@ -325,6 +332,11 @@ let AiToolsService = AiToolsService_1 = class AiToolsService {
             if (!postEndpoint) {
                 postEndpoint = `${baseUrl}/api/v1/mcp/messages`;
             }
+            (0, api_security_1.assertSafeOutboundUrl)(postEndpoint, {
+                allowInternalHost: false,
+                requireHttpsInProd: true,
+                label: 'MCP Post Endpoint',
+            });
             const rpcRes = await fetch(postEndpoint, {
                 method: 'POST',
                 headers: {
@@ -338,6 +350,7 @@ let AiToolsService = AiToolsService_1 = class AiToolsService {
                     method: 'tools/call',
                     params: { name: toolName, arguments: args || {} },
                 }),
+                redirect: 'manual',
                 signal: controller.signal,
             });
             if (!rpcRes.ok) {

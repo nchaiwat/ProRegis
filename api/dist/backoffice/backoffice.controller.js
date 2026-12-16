@@ -17,12 +17,14 @@ const common_1 = require("@nestjs/common");
 const backoffice_service_1 = require("./backoffice.service");
 const jwt_auth_guard_1 = require("../auth/jwt-auth.guard");
 const roles_guard_1 = require("../auth/roles.guard");
+const api_security_1 = require("../common/api-security");
 let BackofficeController = class BackofficeController {
     backofficeService;
     constructor(backofficeService) {
         this.backofficeService = backofficeService;
     }
     async generateCsv(body, req, res) {
+        (0, api_security_1.enforceEndpointRateLimit)(req, res, 'qr_generate', 15, 60_000);
         const actor = req.user?.username || 'unknown';
         const ipAddress = req.headers['x-forwarded-for']?.split(',')[0]?.trim() ||
             req.socket?.remoteAddress ||
@@ -56,14 +58,18 @@ let BackofficeController = class BackofficeController {
         return { success: true, docNum: result.docNum, seqNum: result.seqNum };
     }
     async getLogs(limit) {
-        const parsedLimit = limit ? parseInt(limit, 10) : 100;
+        const parsedLimit = (0, api_security_1.clampPagination)(limit, 100, 1, 500);
         const logs = await this.backofficeService.getLogs(parsedLimit);
         return { logs };
     }
     async getAuthLogs(limit) {
-        const parsedLimit = limit ? parseInt(limit, 10) : 100;
+        const parsedLimit = (0, api_security_1.clampPagination)(limit, 100, 1, 500);
         const logs = await this.backofficeService.getAuthLogs(parsedLimit);
         return { logs };
+    }
+    async getUiConfig() {
+        const qrMode = await this.backofficeService.getSettingValue('QR_CODE_MODE', 'STATIC');
+        return { success: true, qrMode };
     }
     async getNextSequence(docNum) {
         if (!docNum || !/^\d{9}$/.test(docNum)) {
@@ -99,13 +105,14 @@ let BackofficeController = class BackofficeController {
         return this.backofficeService.getSystemSettings();
     }
     async updateSettings(body) {
-        if (!body.key || !body.value) {
+        if (!body.key || body.value === undefined || body.value === null) {
             throw new common_1.BadRequestException('Key and Value are required');
         }
         await this.backofficeService.updateSystemSetting(body.key, body.value);
         return { success: true };
     }
-    async testEmailSettings(body) {
+    async testEmailSettings(body, req, res) {
+        (0, api_security_1.enforceEndpointRateLimit)(req, res, 'test_email', 10, 60_000);
         return this.backofficeService.testSmtpSetting(body);
     }
     async clearTestData(body) {
@@ -152,8 +159,16 @@ __decorate([
     __metadata("design:returntype", Promise)
 ], BackofficeController.prototype, "getAuthLogs", null);
 __decorate([
-    (0, common_1.Get)('next-sequence'),
+    (0, common_1.Get)('ui-config'),
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", []),
+    __metadata("design:returntype", Promise)
+], BackofficeController.prototype, "getUiConfig", null);
+__decorate([
+    (0, common_1.Get)('next-sequence'),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, roles_guard_1.RolesGuard),
+    (0, roles_guard_1.Roles)('SYSTEM_ADMIN', 'QR_GENERATOR'),
     __param(0, (0, common_1.Query)('docNum')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String]),
@@ -161,7 +176,8 @@ __decorate([
 ], BackofficeController.prototype, "getNextSequence", null);
 __decorate([
     (0, common_1.Get)('dashboard-summary'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, roles_guard_1.RolesGuard),
+    (0, roles_guard_1.Roles)('SYSTEM_ADMIN', 'CRM_MANAGER'),
     __param(0, (0, common_1.Query)('startDate')),
     __param(1, (0, common_1.Query)('endDate')),
     __metadata("design:type", Function),
@@ -170,7 +186,8 @@ __decorate([
 ], BackofficeController.prototype, "getDashboardSummary", null);
 __decorate([
     (0, common_1.Get)('production-tracker'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, roles_guard_1.RolesGuard),
+    (0, roles_guard_1.Roles)('SYSTEM_ADMIN', 'QR_GENERATOR', 'CRM_MANAGER'),
     __param(0, (0, common_1.Query)('mode')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String]),
@@ -179,7 +196,8 @@ __decorate([
 __decorate([
     (0, common_1.Post)('check-product'),
     (0, common_1.HttpCode)(200),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, roles_guard_1.RolesGuard),
+    (0, roles_guard_1.Roles)('SYSTEM_ADMIN', 'QR_GENERATOR', 'CRM_MANAGER', 'IMAGE_EDITOR'),
     __param(0, (0, common_1.Body)()),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [Object]),
@@ -213,7 +231,8 @@ __decorate([
 ], BackofficeController.prototype, "deleteProductImage", null);
 __decorate([
     (0, common_1.Get)('lot-summary/:docNum'),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, roles_guard_1.RolesGuard),
+    (0, roles_guard_1.Roles)('SYSTEM_ADMIN', 'QR_GENERATOR', 'CRM_MANAGER', 'IMAGE_EDITOR'),
     __param(0, (0, common_1.Param)('docNum')),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [String]),
@@ -241,8 +260,10 @@ __decorate([
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, roles_guard_1.RolesGuard),
     (0, roles_guard_1.Roles)('SYSTEM_ADMIN'),
     __param(0, (0, common_1.Body)()),
+    __param(1, (0, common_1.Req)()),
+    __param(2, (0, common_1.Res)({ passthrough: true })),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object]),
+    __metadata("design:paramtypes", [Object, Object, Object]),
     __metadata("design:returntype", Promise)
 ], BackofficeController.prototype, "testEmailSettings", null);
 __decorate([

@@ -19,6 +19,17 @@ export default function SsoStartPage() {
         const params = new URLSearchParams(window.location.search);
         const promptParam = params.get("prompt");
         const reasonParam = params.get("reason");
+        const launchParam = params.get("launch");
+        const fromParam = params.get("from");
+        const portalParam = params.get("portal");
+        const referrer = typeof document !== "undefined" ? document.referrer || "" : "";
+        const isPortalLaunch =
+          launchParam === "portal" ||
+          fromParam === "portal" ||
+          portalParam === "1" ||
+          referrer.includes("ciam.windowasia.com");
+        sessionStorage.setItem("bo_pending_launch_origin", isPortalLaunch ? "portal" : "direct");
+
         const idleReauthFlag = sessionStorage.getItem("bo_idle_reauth") === "1";
         const forcePromptLogin =
           promptParam === "login" || reasonParam === "idle_timeout" || idleReauthFlag;

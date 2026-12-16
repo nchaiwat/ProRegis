@@ -50,10 +50,14 @@ export default function BackofficePage() {
     break_glass_active: false,
   });
 
-  const handleCiamSso = async (forcePromptLogin = false) => {
+  const handleCiamSso = async (
+    forcePromptLogin = false,
+    launchOrigin: "portal" | "direct" = "direct",
+  ) => {
     setIsSsoLoading(true);
     setError("");
     sessionStorage.removeItem("bo_manual_login");
+    sessionStorage.setItem("bo_pending_launch_origin", launchOrigin);
     try {
       const redirectUri = `${window.location.origin}/auth/callback`;
       const forceReauth =
@@ -94,6 +98,7 @@ export default function BackofficePage() {
 
   useEffect(() => {
     let suppressAutoSsoForIdle = false;
+    let detectedPortalLaunch = false;
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
 
@@ -136,7 +141,11 @@ export default function BackofficePage() {
         referrer.includes("ciam.windowasia.com");
 
       if (isExplicitPortalLaunch) {
+        detectedPortalLaunch = true;
         sessionStorage.removeItem("bo_manual_login");
+        sessionStorage.setItem("bo_pending_launch_origin", "portal");
+      } else {
+        sessionStorage.setItem("bo_pending_launch_origin", "direct");
       }
     }
 
@@ -160,7 +169,9 @@ export default function BackofficePage() {
             localStorage.setItem("app_ciam_portal_url", `${cleanBase}/portal`);
 
             if (typeof document !== "undefined" && document.referrer && document.referrer.startsWith(cleanBase)) {
+              detectedPortalLaunch = true;
               sessionStorage.removeItem("bo_manual_login");
+              sessionStorage.setItem("bo_pending_launch_origin", "portal");
             }
           }
 
@@ -169,7 +180,7 @@ export default function BackofficePage() {
           if (ssoEnabled && !breakGlassActive && !suppressAutoSsoForIdle && typeof window !== "undefined") {
             const isManualLogin = sessionStorage.getItem("bo_manual_login") === "1";
             if (!isManualLogin) {
-              handleCiamSso();
+              handleCiamSso(false, detectedPortalLaunch ? "portal" : "direct");
             }
           }
         }
@@ -210,10 +221,12 @@ export default function BackofficePage() {
       if (res.ok && data.success) {
         sessionStorage.removeItem("bo_idle_reauth");
         sessionStorage.removeItem("bo_post_login_redirect");
-        // Store JWT token and session metadata
+        // Store JWT token and session metadata (v2.19.0: Strict Local Isolation)
         sessionStorage.setItem("bo_token", data.token);
         sessionStorage.setItem("bo_auth_provider", "local");
+        sessionStorage.setItem("bo_launch_origin", "direct");
         localStorage.setItem("app_auth_provider", "local");
+        localStorage.setItem("app_launch_origin", "direct");
         sessionStorage.setItem(
           "bo_session",
           JSON.stringify({
@@ -296,7 +309,7 @@ export default function BackofficePage() {
             <div className="hidden md:block mb-4">
               <button
                 type="button"
-                onClick={() => handleCiamSso()}
+                onClick={() => handleCiamSso(false, "direct")}
                 disabled={isSsoLoading || isLoading}
                 className="w-full py-2.5 px-3 bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-bold text-xs rounded-xl shadow-md flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
               >
@@ -463,7 +476,7 @@ export default function BackofficePage() {
               </div>
               <button
                 type="button"
-                onClick={() => handleCiamSso()}
+                onClick={() => handleCiamSso(false, "direct")}
                 disabled={isSsoLoading || isLoading}
                 className="w-full py-2.5 px-3 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-white font-semibold text-xs rounded-xl flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-60"
               >

@@ -21,6 +21,7 @@ export declare class User {
     mobile: string | null;
     telegramId: string | null;
     pinCode: string | null;
+    pinHash: string | null;
     lastLogin: Date | null;
     role: UserRole;
     status: UserStatus;

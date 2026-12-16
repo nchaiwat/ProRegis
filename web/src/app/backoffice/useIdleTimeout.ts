@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useRef, useCallback } from "react";
+import { resolveLogoutNavigation, type AuthProviderType, type LaunchOriginType } from "@/lib/auth-logout";
 
 const CROSS_TAB_ACTIVITY_KEY = "bo_last_activity_at";
 
@@ -134,25 +135,37 @@ export function useIdleTimeout({
         if (onTimeoutRef.current) {
           onTimeoutRef.current();
         } else if (typeof window !== "undefined") {
-          const authProvider =
+          const rawProvider =
             sessionStorage.getItem("bo_auth_provider") ||
             localStorage.getItem("app_auth_provider");
+          const authProvider: AuthProviderType =
+            rawProvider === "sso" ? "sso" : rawProvider === "local" ? "local" : null;
+          const rawLaunch =
+            sessionStorage.getItem("bo_launch_origin") ||
+            localStorage.getItem("app_launch_origin");
+          const launchOrigin: LaunchOriginType =
+            rawLaunch === "portal" ? "portal" : "direct";
           const resolvedBase = (
             ciamBaseUrl ||
             sessionStorage.getItem("bo_ciam_base_url") ||
             localStorage.getItem("app_ciam_base_url") ||
             ""
           ).replace(/\/+$/, "");
+
+          const nav = resolveLogoutNavigation({
+            authProvider,
+            launchOrigin,
+            ciamBaseUrl: resolvedBase,
+            reason: "idle_timeout",
+            currentPath: window.location.pathname,
+            origin: window.location.origin,
+          });
+
           sessionStorage.clear();
           localStorage.removeItem("app_auth_provider");
+          localStorage.removeItem("app_launch_origin");
           localStorage.removeItem(CROSS_TAB_ACTIVITY_KEY);
-          const spokeLoginPath = `/backoffice?reason=idle_timeout&redirect_uri=${encodeURIComponent(window.location.pathname)}`;
-          if (authProvider === "sso" && resolvedBase) {
-            const spokeLoginUrl = `${window.location.origin}${spokeLoginPath}`;
-            window.location.href = `${resolvedBase}/api/v1/oauth/logout?full_logout=1&reason=idle_timeout&post_logout_redirect_uri=${encodeURIComponent(spokeLoginUrl)}`;
-          } else {
-            window.location.href = spokeLoginPath;
-          }
+          window.location.href = nav.targetUrl;
         }
       } else if (elapsed >= warningThresholdMs) {
         if (!isWarningRef.current) {

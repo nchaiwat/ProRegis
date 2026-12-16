@@ -3,6 +3,7 @@ import { CrmService, CrmFilterDto } from './crm.service';
 import { AuditService } from '../audit/audit.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard, Roles } from '../auth/roles.guard';
+import { enforceEndpointRateLimit } from '../common/api-security';
 import type { Request, Response } from 'express';
 
 @Controller('crm')
@@ -59,6 +60,7 @@ export class CrmController {
     @Req() req: Request,
     @Res() res: Response,
   ) {
+    enforceEndpointRateLimit(req, res, 'crm_export', 10, 60_000);
     const actor = (req as any).user?.username || 'unknown';
     const ipAddress =
       (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||

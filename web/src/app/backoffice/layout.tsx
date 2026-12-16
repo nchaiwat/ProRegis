@@ -4,6 +4,7 @@ import React, { useEffect, useState, useCallback, useRef } from "react";
 import { useRouter, usePathname } from "next/navigation";
 import Link from "next/link";
 import { getApiBaseUrl } from "@/lib/api";
+import { resolveLogoutNavigation, type AuthProviderType, type LaunchOriginType } from "@/lib/auth-logout";
 import SpokeCopilotWidget from "./SpokeCopilotWidget";
 import ForcedPasswordChangeModal from "./ForcedPasswordChangeModal";
 import IdleTimeoutModal from "./IdleTimeoutModal";
@@ -54,13 +55,21 @@ export default function BackofficeLayout({ children }: { children: React.ReactNo
       }
 
       const token = sessionStorage.getItem("bo_token");
-      const authProvider =
+      const rawProvider =
         sessionStorage.getItem("bo_auth_provider") ||
         localStorage.getItem("app_auth_provider");
+      const authProvider: AuthProviderType =
+        rawProvider === "sso" ? "sso" : rawProvider === "local" ? "local" : null;
+      const rawLaunchOrigin =
+        sessionStorage.getItem("bo_launch_origin") ||
+        localStorage.getItem("app_launch_origin");
+      const launchOrigin: LaunchOriginType =
+        rawLaunchOrigin === "portal" ? "portal" : "direct";
+
       const ciamPortalUrl =
         sessionStorage.getItem("bo_ciam_portal_url") ||
         localStorage.getItem("app_ciam_portal_url") ||
-        "https://ciam.windowasia.com/portal";
+        "";
       const resolvedCiamBaseUrl = (
         sessionStorage.getItem("bo_ciam_base_url") ||
         localStorage.getItem("app_ciam_base_url") ||
@@ -70,42 +79,38 @@ export default function BackofficeLayout({ children }: { children: React.ReactNo
         .trim()
         .replace(/\/+$/, "");
 
-      if (reason === "idle_timeout" && token) {
+      if (token && (reason === "idle_timeout" || reason === "manual")) {
         fetch(`${getApiBaseUrl()}/auth/logout`, {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
           },
-          body: JSON.stringify({ reason: "idle_timeout" }),
+          body: JSON.stringify({ reason }),
           keepalive: true,
         }).catch(() => {});
       }
 
+      const nav = resolveLogoutNavigation({
+        authProvider,
+        launchOrigin,
+        ciamBaseUrl: resolvedCiamBaseUrl,
+        reason,
+        currentPath: pathname,
+        origin: window.location.origin,
+      });
+
       sessionStorage.clear();
       localStorage.removeItem("app_auth_provider");
+      localStorage.removeItem("app_launch_origin");
       localStorage.removeItem("bo_last_activity_at");
 
-      if (reason === "idle_timeout") {
-        const redirectTarget = encodeURIComponent(pathname || "/backoffice/dashboard");
-        const spokeLoginPath = `/backoffice?reason=idle_timeout&redirect_uri=${redirectTarget}`;
-        if (authProvider === "sso" && resolvedCiamBaseUrl) {
-          const spokeLoginUrl = `${window.location.origin}${spokeLoginPath}`;
-          window.location.href = `${resolvedCiamBaseUrl}/api/v1/oauth/logout?full_logout=1&reason=idle_timeout&post_logout_redirect_uri=${encodeURIComponent(spokeLoginUrl)}`;
-        } else {
-          window.location.href = spokeLoginPath;
-        }
-        return;
-      }
-
-      if (authProvider === "sso") {
-        window.location.href = ciamPortalUrl;
-      } else {
+      if (nav.setManualLogin) {
         sessionStorage.setItem("bo_manual_login", "1");
-        router.replace("/backoffice?local=1");
       }
+      window.location.href = nav.targetUrl;
     },
-    [pathname, router, ciamBaseUrl],
+    [pathname, ciamBaseUrl],
   );
 
   useEffect(() => {
@@ -212,7 +217,7 @@ export default function BackofficeLayout({ children }: { children: React.ReactNo
       const token = sessionStorage.getItem("bo_token");
       if (!token) return;
       
-      const res = await fetch(`${getApiBaseUrl()}/backoffice/settings`, {
+      const res = await fetch(`${getApiBaseUrl()}/backoffice/ui-config`, {
         headers: {
           Authorization: `Bearer ${token}`,
         },
@@ -224,7 +229,7 @@ export default function BackofficeLayout({ children }: { children: React.ReactNo
       }
       if (res.ok) {
         const data = await res.json();
-        const mode = data.QR_CODE_MODE?.value || "STATIC";
+        const mode = data.qrMode || data.QR_CODE_MODE?.value || "STATIC";
         setQrMode(mode);
         
         // Guard redirection
@@ -278,9 +283,10 @@ export default function BackofficeLayout({ children }: { children: React.ReactNo
         response.status === 401 &&
         !reqUrl.includes("/auth/logout") &&
         !reqUrl.includes("/auth/login") &&
-        response.headers.get("X-Session-Expired") === "idle_timeout"
+        !reqUrl.includes("/auth/sso/")
       ) {
-        redirectOnLogoutOrExpiry("idle_timeout");
+        const expiredHeader = response.headers.get("X-Session-Expired");
+        redirectOnLogoutOrExpiry(expiredHeader === "idle_timeout" ? "idle_timeout" : "expired");
       }
       return response;
     };
