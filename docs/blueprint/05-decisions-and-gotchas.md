@@ -38,6 +38,15 @@
 9. **Production VPS Deployment Rule:**
    - บน VPS ต้องใช้ `docker compose up -d --build` (ใช้ `docker-compose.yml` ที่เชื่อม `root_default` Traefik network) **ห้ามรัน `docker-compose.local.yml` บน VPS**
 
+10. **v2.20.0 Additive Schema & Non-Blocking Log Shipping (`transaction_logs`):**
+    - คอลัมน์ใหม่บน `transaction_logs` (`event_id`, `severity`, `actor_username`, `target_username`, `shipped_to_ciam`, `shipped_at`) เป็น **Nullable หรือมี `default` เสมอ** เพื่อให้ปลอดภัยกับ `synchronize: true`
+    - เชื่อม `AuditService` → `CiamService` ผ่าน Module-level Callback `setTransactionLogShipper(...)` เพื่อหลีกเลี่ยง Circular DI
+    - การส่ง Log ขึ้น `POST /api/v1/logs/ingest` เป็น **Fire-and-Forget** (`timeout: 2.5s`, Circuit Breaker 60s, Rate Cap 110/min, Kill Switch `ciam_log_shipping_enabled`) และรอบ Heartbeat 120s ส่งเฉพาะ Log ที่ `shipped_to_ciam = false` **ตั้งแต่ `serviceStartedAt`** เพื่อไม่กวาดประวัติเก่าจนชน Rate Limit `120 req/min` ของ CIAM
+
+11. **Strict Admin-Only `/settings/ai` Split (v2.20.0 Section 17.1):**
+    - `GET /api/settings/ai` ล็อก `@Roles('SYSTEM_ADMIN')` เท่านั้น (ตอบ `403` สำหรับ Non-Admin)
+    - `SpokeCopilotWidget` อ่านเฉพาะ `GET /api/ai/status` ที่คืน `{ ready: boolean }` เท่านั้น เพื่อไม่เปิดเผย Provider, Model หรือ Secret Config ให้ผู้ใช้ทั่วไป
+
 ---
 
 ## 2. Pre-Commit & Verification Checklist

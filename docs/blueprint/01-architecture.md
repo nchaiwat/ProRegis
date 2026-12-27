@@ -1,6 +1,6 @@
 # 01 — System Architecture (ProRegis)
 
-> **Standard:** Enterprise Central IAM Integration v2.19.0 (Mode A Cloud Two-Way + Mode C Outbound Reverse Heartbeat + OWASP API Security Top 10)  
+> **Standard:** Enterprise Central IAM Integration v2.20.0 (Mode A Cloud Two-Way + Mode C Outbound Reverse Heartbeat + OWASP API Security Top 10 + Admin-Only Settings & Log Ingestion)  
 > **Zero-Secrets Policy:** เอกสารนี้ระบุเฉพาะชื่อ Environment Variable และชื่อคีย์ใน `system_settings` เท่านั้น ห้ามระบุรหัสผ่านหรือ Secret จริง
 
 ---
@@ -40,7 +40,7 @@ flowchart TD
     Traefik -->|"/api/* (StripPrefix /api)"| Api
     Web -->|"REST /api/*"| Traefik
     Api -->|"TypeORM"| DB
-    Api -->|"OIDC Token, JWKS, Heartbeat (120s), MCP SSE"| CIAM
+    Api -->|"OIDC Token, JWKS, Heartbeat (120s), Log Ingest, MCP SSE"| CIAM
     CIAM -->|"Mode A M2M Directory Sync (X-Management-API-Key)"| Traefik
     Api -->|"Break-Glass Direct AD Auth"| ADGW
     Api -->|"Product / ProductionOrder Fallback"| SAP
@@ -63,7 +63,7 @@ flowchart TD
 - **Infrastructure Env Vars (`api/.env` / `docker-compose.yml`):** `PORT`, `DB_HOST`, `DB_PORT`, `DB_USERNAME`, `DB_PASSWORD`, `DB_DATABASE`, `JWT_SECRET`, `TELEGRAM_API_BASE_URL`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_GROUP_ID`, `SAP_SERVICE_LAYER_URL`, `SAP_COMPANY_DB`, `SAP_USERNAME`, `SAP_PASSWORD`, `SAP_REJECT_UNAUTHORIZED`.
 - **Dynamic Runtime Settings (`system_settings` table — เปลี่ยนผลทันทีโดยไม่ต้อง Rebuild):**
   - **General / Customer:** `QR_CODE_MODE`, `VERIFICATION_MODE`, `SMS_OTP_MODE`, `SMS_PROVIDER_NAME`, `SMS_API_KEY`, `SMS_API_SECRET`, `SMS_PROJECT_KEY`, `SMS_SEND_URL`, `SMS_VALIDATE_URL`, `EMAIL_OTP_MODE`, `SMTP_*`, `TELEGRAM_*`, `SAP_*`.
-  - **Central IAM (`central_iam`):** `ciam_base_url`, `ciam_client_id`, `ciam_client_secret`, `ciam_m2m_key`, `ciam_sso_enabled`, `ciam_break_glass_active`, `ciam_ad_gateway_url`, `ciam_auto_provision_group`, `ciam_session_ttl_minutes`, `ciam_idle_timeout_minutes`, `ciam_idle_warning_seconds`.
+  - **Central IAM (`central_iam`):** `ciam_base_url`, `ciam_client_id`, `ciam_client_secret`, `ciam_m2m_key`, `ciam_sso_enabled`, `ciam_break_glass_active`, `ciam_ad_gateway_url`, `ciam_auto_provision_group`, `ciam_session_ttl_minutes`, `ciam_idle_timeout_minutes`, `ciam_idle_warning_seconds`, `ciam_log_shipping_enabled`.
   - **AI Copilot (`ai_copilot`):** `ai_copilot_enabled`, `ai_provider`, `ai_model`, `ai_api_key`, `ai_base_url`, `ai_system_prompt`, `ai_allow_mcp_tools`.
 
 ---

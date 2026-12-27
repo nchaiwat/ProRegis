@@ -16,6 +16,7 @@ exports.AiCopilotController = exports.CiamAgentController = exports.CiamDirector
 const common_1 = require("@nestjs/common");
 const ciam_service_1 = require("./ciam.service");
 const audit_service_1 = require("../audit/audit.service");
+const event_taxonomy_1 = require("../audit/event-taxonomy");
 const jwt_auth_guard_1 = require("../auth/jwt-auth.guard");
 const roles_guard_1 = require("../auth/roles.guard");
 const bot_defense_1 = require("../auth/bot-defense");
@@ -246,11 +247,33 @@ exports.CiamDirectoryController = CiamDirectoryController = __decorate([
 ], CiamDirectoryController);
 let CiamAgentController = class CiamAgentController {
     ciamService;
-    constructor(ciamService) {
+    auditService;
+    constructor(ciamService, auditService) {
         this.ciamService = ciamService;
+        this.auditService = auditService;
     }
-    async syncNow() {
+    async syncNow(req) {
+        const actor = req.user?.username || 'admin';
+        const ip = extractClientIp(req);
         const result = await this.ciamService.runHeartbeatCycle(true);
+        await this.auditService.recordTransactionLog({
+            category: 'ciam_sso',
+            action: 'ciam_directory_sync',
+            status: result.online ? 'success' : 'failed',
+            eventId: 5301,
+            severity: 'INFO',
+            ipAddress: ip,
+            actorUsername: actor,
+            message: result.message,
+            triggeredBy: `user:${actor}`,
+            recordsCount: result.totalAccounts,
+            details: {
+                createdCount: result.createdCount,
+                updatedCount: result.updatedCount,
+                totalAccounts: result.totalAccounts,
+                online: result.online,
+            },
+        });
         return {
             status: result.online ? 'success' : 'offline',
             ...result,
@@ -261,15 +284,17 @@ exports.CiamAgentController = CiamAgentController;
 __decorate([
     (0, common_1.Post)('sync-now'),
     (0, common_1.HttpCode)(common_1.HttpStatus.OK),
+    __param(0, (0, common_1.Req)()),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", []),
+    __metadata("design:paramtypes", [Object]),
     __metadata("design:returntype", Promise)
 ], CiamAgentController.prototype, "syncNow", null);
 exports.CiamAgentController = CiamAgentController = __decorate([
     (0, common_1.Controller)(['settings/ciam-agent', 'api/settings/ciam-agent']),
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, roles_guard_1.RolesGuard),
     (0, roles_guard_1.Roles)('SYSTEM_ADMIN'),
-    __metadata("design:paramtypes", [ciam_service_1.CiamService])
+    __metadata("design:paramtypes", [ciam_service_1.CiamService,
+        audit_service_1.AuditService])
 ], CiamAgentController);
 let AiCopilotController = class AiCopilotController {
     ciamService;
@@ -280,6 +305,9 @@ let AiCopilotController = class AiCopilotController {
     }
     async getAiSettings(req) {
         return this.ciamService.getAiSettings(req.user);
+    }
+    async getAiStatus() {
+        return this.ciamService.getAiCopilotReadyStatus();
     }
     async updateAiSettings(body, req) {
         const actor = req.user?.username || 'admin';
@@ -294,21 +322,76 @@ let AiCopilotController = class AiCopilotController {
         (0, api_security_1.enforceEndpointRateLimit)(req, res, 'ai_chat', 20, 60_000, username);
         return this.ciamService.chatWithCopilot(body?.messages || [], req.user);
     }
-    async getTransactionLogs(limit) {
+    async getTransactionLogs(limit, eventId, category, severity, status, search, dateFrom, dateTo) {
         const parsedLimit = (0, api_security_1.clampPagination)(limit, 100, 1, 500);
-        const logs = await this.auditService.getTransactionLogs(parsedLimit);
+        const parsedEventId = eventId && /^\d+$/.test(eventId.trim()) ? parseInt(eventId.trim(), 10) : undefined;
+        const logs = await this.auditService.queryTransactionLogs({
+            limit: parsedLimit,
+            eventId: parsedEventId,
+            category,
+            severity,
+            status,
+            search,
+            dateFrom,
+            dateTo,
+        });
         return { logs };
+    }
+    async exportTransactionLogs(req, res, rawFormat, limit, eventId, category, severity, status, search, dateFrom, dateTo) {
+        (0, api_security_1.enforceEndpointRateLimit)(req, res, 'audit_logs_export', 10, 60_000);
+        const format = rawFormat === 'json' || rawFormat === 'cef' ? rawFormat : 'csv';
+        const parsedLimit = (0, api_security_1.clampPagination)(limit, 200, 1, 500);
+        const parsedEventId = eventId && /^\d+$/.test(eventId.trim()) ? parseInt(eventId.trim(), 10) : undefined;
+        const logs = await this.auditService.queryTransactionLogs({
+            limit: parsedLimit,
+            eventId: parsedEventId,
+            category,
+            severity,
+            status,
+            search,
+            dateFrom,
+            dateTo,
+        });
+        const actor = req.user?.username || 'admin';
+        const ip = extractClientIp(req);
+        await this.auditService.recordTransactionLog({
+            category: 'spoke_app',
+            action: 'export_audit_logs',
+            status: 'success',
+            eventId: 5602,
+            severity: 'LOW',
+            ipAddress: ip,
+            actorUsername: actor,
+            message: `ส่งออกบันทึก Audit/Transaction Logs (${logs.length} รายการ, รูปแบบ ${format.toUpperCase()})`,
+            triggeredBy: `user:${actor}`,
+            recordsCount: logs.length,
+            details: { format, recordCount: logs.length },
+        });
+        const exported = (0, event_taxonomy_1.formatTransactionLogsExport)(logs, format);
+        const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+        const filename = `ProRegis_Audit_Logs_${dateStamp}.${exported.extension}`;
+        res.setHeader('Content-Type', exported.contentType);
+        res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+        return res.send(Buffer.from(exported.content, 'utf8'));
     }
 };
 exports.AiCopilotController = AiCopilotController;
 __decorate([
     (0, common_1.Get)(['settings/ai', 'api/settings/ai']),
-    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, roles_guard_1.RolesGuard),
+    (0, roles_guard_1.Roles)('SYSTEM_ADMIN'),
     __param(0, (0, common_1.Req)()),
     __metadata("design:type", Function),
     __metadata("design:paramtypes", [Object]),
     __metadata("design:returntype", Promise)
 ], AiCopilotController.prototype, "getAiSettings", null);
+__decorate([
+    (0, common_1.Get)(['ai/status', 'api/ai/status']),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", []),
+    __metadata("design:returntype", Promise)
+], AiCopilotController.prototype, "getAiStatus", null);
 __decorate([
     (0, common_1.Put)(['settings/ai', 'api/settings/ai']),
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, roles_guard_1.RolesGuard),
@@ -345,10 +428,36 @@ __decorate([
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, roles_guard_1.RolesGuard),
     (0, roles_guard_1.Roles)('SYSTEM_ADMIN'),
     __param(0, (0, common_1.Query)('limit')),
+    __param(1, (0, common_1.Query)('event_id')),
+    __param(2, (0, common_1.Query)('category')),
+    __param(3, (0, common_1.Query)('severity')),
+    __param(4, (0, common_1.Query)('status')),
+    __param(5, (0, common_1.Query)('search')),
+    __param(6, (0, common_1.Query)('date_from')),
+    __param(7, (0, common_1.Query)('date_to')),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [String]),
+    __metadata("design:paramtypes", [String, String, String, String, String, String, String, String]),
     __metadata("design:returntype", Promise)
 ], AiCopilotController.prototype, "getTransactionLogs", null);
+__decorate([
+    (0, common_1.Get)(['backoffice/transaction-logs/export', 'api/backoffice/transaction-logs/export']),
+    (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, roles_guard_1.RolesGuard),
+    (0, roles_guard_1.Roles)('SYSTEM_ADMIN'),
+    __param(0, (0, common_1.Req)()),
+    __param(1, (0, common_1.Res)()),
+    __param(2, (0, common_1.Query)('format')),
+    __param(3, (0, common_1.Query)('limit')),
+    __param(4, (0, common_1.Query)('event_id')),
+    __param(5, (0, common_1.Query)('category')),
+    __param(6, (0, common_1.Query)('severity')),
+    __param(7, (0, common_1.Query)('status')),
+    __param(8, (0, common_1.Query)('search')),
+    __param(9, (0, common_1.Query)('date_from')),
+    __param(10, (0, common_1.Query)('date_to')),
+    __metadata("design:type", Function),
+    __metadata("design:paramtypes", [Object, Object, String, String, String, String, String, String, String, String, String]),
+    __metadata("design:returntype", Promise)
+], AiCopilotController.prototype, "exportTransactionLogs", null);
 exports.AiCopilotController = AiCopilotController = __decorate([
     (0, common_1.Controller)(),
     __metadata("design:paramtypes", [ciam_service_1.CiamService,

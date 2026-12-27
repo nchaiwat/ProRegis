@@ -95,6 +95,7 @@ export default function SettingsAdminPage() {
   const [ciamSessionTtlMinutes, setCiamSessionTtlMinutes] = useState(480);
   const [ciamIdleTimeoutMinutes, setCiamIdleTimeoutMinutes] = useState(30);
   const [ciamIdleWarningSeconds, setCiamIdleWarningSeconds] = useState(60);
+  const [ciamLogShippingEnabled, setCiamLogShippingEnabled] = useState(true);
   const [showCiamSecret, setShowCiamSecret] = useState(false);
 
   // CIAM Connection Test & Sync States
@@ -143,8 +144,16 @@ export default function SettingsAdminPage() {
       const s = JSON.parse(stored);
       if (s.role !== "SYSTEM_ADMIN") {
         setIsAdmin(false);
-        setError("ขออภัย เฉพาะผู้ดูแลระบบสูงสุด (SYSTEM_ADMIN) เท่านั้นที่เข้าใช้งานส่วนนี้ได้");
         setIsLoading(false);
+        const fallbackRoute =
+          s.role === "QR_GENERATOR"
+            ? "/backoffice/generate"
+            : s.role === "CRM_MANAGER"
+              ? "/backoffice/crm"
+              : s.role === "IMAGE_EDITOR"
+                ? "/backoffice/product-images"
+                : "/backoffice/checker";
+        router.replace(fallbackRoute);
         return;
       }
       setIsAdmin(true);
@@ -262,6 +271,9 @@ export default function SettingsAdminPage() {
         setCiamSessionTtlMinutes(Number(s.ciam_session_ttl_minutes) || 480);
         setCiamIdleTimeoutMinutes(Number(s.ciam_idle_timeout_minutes) || 30);
         setCiamIdleWarningSeconds(Number(s.ciam_idle_warning_seconds) || 60);
+        setCiamLogShippingEnabled(
+          s.ciam_log_shipping_enabled !== undefined ? Boolean(s.ciam_log_shipping_enabled) : true
+        );
         if (s.agent_status && typeof s.agent_status.online === "boolean") {
           setCiamOnline(s.agent_status.online);
         }
@@ -478,6 +490,7 @@ export default function SettingsAdminPage() {
           ciam_session_ttl_minutes: ciamSessionTtlMinutes,
           ciam_idle_timeout_minutes: ciamIdleTimeoutMinutes,
           ciam_idle_warning_seconds: ciamIdleWarningSeconds,
+          ciam_log_shipping_enabled: ciamLogShippingEnabled,
         }),
       });
       if (!ciamRes.ok) allOk = false;
@@ -1677,6 +1690,42 @@ export default function SettingsAdminPage() {
                     className="w-full h-11 px-4 border border-outline-variant/60 rounded-xl outline-none text-xs font-medium bg-surface-container-low focus:border-secondary"
                   />
                 </div>
+              </div>
+            </div>
+
+            {/* Centralized Spoke-to-CIAM Log Ingestion Toggle (v2.20.0 Section 17.3) */}
+            <div className="flex flex-col md:flex-row md:items-center gap-2 md:gap-6 pt-2 border-t border-outline-variant/30">
+              <div className="md:w-1/4">
+                <label className="text-xs font-bold text-primary">
+                  ส่งต่อ Security Logs ไปยัง Central IAM อัตโนมัติ (v2.20.0)
+                </label>
+                <p className="text-[10px] text-outline mt-0.5">
+                  Non-blocking Best-Effort Push + Heartbeat Retry (หากปิด Log จะยังถูกบันทึกไว้ในฐานข้อมูลภายใน)
+                </p>
+              </div>
+              <div className="flex-1 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCiamLogShippingEnabled(true)}
+                  className={`py-2.5 px-4 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                    ciamLogShippingEnabled
+                      ? "border-secondary bg-secondary/5 text-secondary ring-1 ring-secondary"
+                      : "border-outline-variant/60 text-outline"
+                  }`}
+                >
+                  เปิดส่งต่อ Log (CIAM Ingest)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCiamLogShippingEnabled(false)}
+                  className={`py-2.5 px-4 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                    !ciamLogShippingEnabled
+                      ? "border-secondary bg-secondary/5 text-secondary ring-1 ring-secondary"
+                      : "border-outline-variant/60 text-outline"
+                  }`}
+                >
+                  ปิดการส่งต่อชั่วคราว (Local Only)
+                </button>
               </div>
             </div>
           </div>

@@ -14,13 +14,17 @@ import {
 } from '@nestjs/common';
 import type { Response, Request } from 'express';
 import { BackofficeService } from './backoffice.service';
+import { AuditService } from '../audit/audit.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard, Roles } from '../auth/roles.guard';
 import { clampPagination, enforceEndpointRateLimit } from '../common/api-security';
 
 @Controller(['backoffice', 'api/backoffice'])
 export class BackofficeController {
-  constructor(private readonly backofficeService: BackofficeService) {}
+  constructor(
+    private readonly backofficeService: BackofficeService,
+    private readonly auditService: AuditService,
+  ) {}
 
   // -------------------------------------------------------------------------
   // POST /backoffice/generate
@@ -56,6 +60,20 @@ export class BackofficeController {
       }
 
       const csvContent = this.backofficeService.buildCsv(rows);
+
+      await this.auditService.recordTransactionLog({
+        category: 'spoke_app',
+        action: 'export_qr_csv',
+        status: 'success',
+        eventId: 5602,
+        severity: 'LOW',
+        ipAddress,
+        actorUsername: actor,
+        message: `ส่งออกไฟล์ QR Batch CSV: DocNum ${body.docNum} (${body.quantity} ชิ้น)`,
+        triggeredBy: `user:${actor}`,
+        recordsCount: body.quantity,
+        details: { docNum: body.docNum, startSeq: body.startSeq, quantity: body.quantity },
+      });
 
       const filename = `QR_Batch_${body.docNum}_seq${String(body.startSeq).padStart(3, '0')}_qty${body.quantity}.csv`;
 
@@ -217,11 +235,28 @@ export class BackofficeController {
   @Post('settings')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('SYSTEM_ADMIN')
-  async updateSettings(@Body() body: { key: string; value: string }) {
+  async updateSettings(@Body() body: { key: string; value: string }, @Req() req: Request) {
     if (!body.key || body.value === undefined || body.value === null) {
       throw new BadRequestException('Key and Value are required');
     }
     await this.backofficeService.updateSystemSetting(body.key, body.value);
+    const actor = (req as any).user?.username || 'admin';
+    const ipAddress =
+      (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
+      req.socket?.remoteAddress ||
+      null;
+    await this.auditService.recordTransactionLog({
+      category: 'system_setting',
+      action: 'update_system_setting',
+      status: 'success',
+      eventId: 4719,
+      severity: 'MEDIUM',
+      ipAddress,
+      actorUsername: actor,
+      message: `แก้ไขการตั้งค่าระบบทั่วไป: ${body.key}`,
+      triggeredBy: `user:${actor}`,
+      details: { key: body.key },
+    });
     return { success: true };
   }
 
@@ -254,8 +289,25 @@ export class BackofficeController {
   @Post('clear-test-data')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('SYSTEM_ADMIN')
-  async clearTestData(@Body() body?: { tables?: string[] }) {
+  async clearTestData(@Body() body: { tables?: string[] } | undefined, @Req() req: Request) {
     await this.backofficeService.clearTestData(body?.tables);
+    const actor = (req as any).user?.username || 'admin';
+    const ipAddress =
+      (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() ||
+      req.socket?.remoteAddress ||
+      null;
+    await this.auditService.recordTransactionLog({
+      category: 'spoke_app',
+      action: 'clear_test_data',
+      status: 'warning',
+      eventId: 5603,
+      severity: 'HIGH',
+      ipAddress,
+      actorUsername: actor,
+      message: `ล้างข้อมูลการทดสอบในฐานข้อมูล`,
+      triggeredBy: `user:${actor}`,
+      details: { tables: body?.tables && body.tables.length > 0 ? body.tables : 'all_allowed' },
+    });
     return { success: true, message: 'ล้างข้อมูลการทดสอบที่เลือกเรียบร้อยแล้ว' };
   }
 }

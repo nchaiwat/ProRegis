@@ -57,6 +57,19 @@ let CrmController = class CrmController {
             recordCount: list.length,
             filtersApplied: body,
         });
+        await this.auditService.recordTransactionLog({
+            category: 'spoke_app',
+            action: 'export_crm_csv',
+            status: 'success',
+            eventId: 5602,
+            severity: 'LOW',
+            ipAddress,
+            actorUsername: actor,
+            message: `ส่งออกข้อมูลทะเบียนลูกค้า CRM CSV (${list.length} รายการ)`,
+            triggeredBy: `user:${actor}`,
+            recordsCount: list.length,
+            details: { recordCount: list.length },
+        });
         const BOM = '\uFEFF';
         const header = 'Ref ID,Registered At,First Name,Last Name,Phone,Email,Address,Province,Postal Code,Product Code,QR Token,Production Order,Unit Seq,Lat,Lng,Status';
         const lines = list.map((item) => {
@@ -103,6 +116,19 @@ let CrmController = class CrmController {
             firstName: registration.firstName,
             lastName: registration.lastName,
             deletedRecordsCount: deleteCount,
+        });
+        await this.auditService.recordTransactionLog({
+            category: 'spoke_app',
+            action: 'delete_customer',
+            status: 'warning',
+            eventId: 5603,
+            severity: 'HIGH',
+            ipAddress,
+            actorUsername: actor,
+            message: `ลบข้อมูลลูกค้าและประวัติรับประกัน (${deleteCount} รายการ)`,
+            triggeredBy: `user:${actor}`,
+            recordsCount: deleteCount,
+            details: { customerId: id, deletedRecordsCount: deleteCount },
         });
         return { success: true, deletedRecordsCount: deleteCount };
     }

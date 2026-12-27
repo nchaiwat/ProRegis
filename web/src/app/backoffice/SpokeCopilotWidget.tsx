@@ -20,15 +20,16 @@ export default function SpokeCopilotWidget() {
 
   const checkAiStatus = useCallback(() => {
     const token = sessionStorage.getItem("bo_token");
-    fetch(`${getApiBaseUrl()}/settings/ai`, {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    if (!token) {
+      setEnabled(false);
+      return;
+    }
+    fetch(`${getApiBaseUrl()}/ai/status`, {
+      headers: { Authorization: `Bearer ${token}` },
     })
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        const isReady =
-          Boolean(data?.enabled) &&
-          (Boolean(data?.has_api_key) || data?.provider === "ollama");
-        setEnabled(isReady);
+        setEnabled(Boolean(data?.ready));
       })
       .catch(() => setEnabled(false));
   }, []);

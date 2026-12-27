@@ -6,11 +6,13 @@ import { UsersService } from './users.service';
 import { UsersController } from './users.controller';
 
 import { TelegramModule } from '../telegram/telegram.module';
+import { AuditModule } from '../audit/audit.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([User, RolePermission]),
     TelegramModule,
+    AuditModule,
   ],
   providers: [UsersService],
   controllers: [UsersController],

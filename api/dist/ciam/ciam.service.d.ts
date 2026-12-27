@@ -6,11 +6,12 @@ import { Registration } from '../registration/registration.entity';
 import { ProductionOrder } from '../production-order/production-order.entity';
 import { UsersService } from '../users/users.service';
 import { AuditService } from '../audit/audit.service';
+import type { TransactionLog } from '../audit/transaction-log.entity';
 import { TelegramService } from '../telegram/telegram.service';
 import { ZERO_TRAINING_PRIVACY_HEADERS, sanitizeContextForPrivacy } from './privacy-dlp';
 import { AiToolsService } from './ai-tools.service';
 export { ZERO_TRAINING_PRIVACY_HEADERS, sanitizeContextForPrivacy };
-export declare const CIAM_FRAMEWORK_VERSION = "2.19.0";
+export declare const CIAM_FRAMEWORK_VERSION = "2.20.0";
 export declare const ALLOWED_CIAM_IPS: Set<string>;
 export interface CommandResultItem {
     command_id: string;
@@ -35,6 +36,9 @@ export declare class CiamService implements OnModuleInit, OnModuleDestroy {
     private pendingCommandResults;
     private forceFullSyncNext;
     private heartbeatCycleCount;
+    private readonly serviceStartedAt;
+    private logShipCircuitOpenUntil;
+    private logShipRateTimestamps;
     private lastHeartbeatStatus;
     constructor(systemSettingRepo: Repository<SystemSetting>, userRepo: Repository<User>, registrationRepo: Repository<Registration>, productionOrderRepo: Repository<ProductionOrder>, usersService: UsersService, auditService: AuditService, telegramService: TelegramService, aiToolsService?: AiToolsService | undefined);
     onModuleInit(): Promise<void>;
@@ -64,6 +68,7 @@ export declare class CiamService implements OnModuleInit, OnModuleDestroy {
             ciam_session_ttl_minutes: number;
             ciam_idle_timeout_minutes: number;
             ciam_idle_warning_seconds: number;
+            ciam_log_shipping_enabled: boolean;
             updated_at: string;
             agent_status: {
                 online: boolean;
@@ -84,6 +89,7 @@ export declare class CiamService implements OnModuleInit, OnModuleDestroy {
         ciam_session_ttl_minutes?: number | string;
         ciam_idle_timeout_minutes?: number | string;
         ciam_idle_warning_seconds?: number | string;
+        ciam_log_shipping_enabled?: boolean | string;
     }, actorUsername: string, ipAddress: string | null): Promise<{
         status: string;
         settings: {
@@ -98,6 +104,7 @@ export declare class CiamService implements OnModuleInit, OnModuleDestroy {
             ciam_session_ttl_minutes: number;
             ciam_idle_timeout_minutes: number;
             ciam_idle_warning_seconds: number;
+            ciam_log_shipping_enabled: boolean;
             updated_at: string;
             agent_status: {
                 online: boolean;
@@ -242,6 +249,10 @@ export declare class CiamService implements OnModuleInit, OnModuleDestroy {
         message: string;
     }>;
     private executeLocalAgentCommand;
+    shipTransactionLogBestEffort(log: TransactionLog): Promise<boolean>;
+    getAiCopilotReadyStatus(): Promise<{
+        ready: boolean;
+    }>;
     getAiSettings(currentUser?: {
         role?: string;
     }): Promise<{

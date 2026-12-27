@@ -1,8 +1,10 @@
 import type { Response, Request } from 'express';
 import { BackofficeService } from './backoffice.service';
+import { AuditService } from '../audit/audit.service';
 export declare class BackofficeController {
     private readonly backofficeService;
-    constructor(backofficeService: BackofficeService);
+    private readonly auditService;
+    constructor(backofficeService: BackofficeService, auditService: AuditService);
     generateCsv(body: {
         docNum: string;
         startSeq: number;
@@ -154,7 +156,7 @@ export declare class BackofficeController {
     updateSettings(body: {
         key: string;
         value: string;
-    }): Promise<{
+    }, req: Request): Promise<{
         success: boolean;
     }>;
     testEmailSettings(body: {
@@ -172,9 +174,9 @@ export declare class BackofficeController {
         success: boolean;
         message: string;
     }>;
-    clearTestData(body?: {
+    clearTestData(body: {
         tables?: string[];
-    }): Promise<{
+    } | undefined, req: Request): Promise<{
         success: boolean;
         message: string;
     }>;

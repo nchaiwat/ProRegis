@@ -18,6 +18,7 @@ export declare class CiamSettingsController {
             ciam_session_ttl_minutes: number;
             ciam_idle_timeout_minutes: number;
             ciam_idle_warning_seconds: number;
+            ciam_log_shipping_enabled: boolean;
             updated_at: string;
             agent_status: {
                 online: boolean;
@@ -41,6 +42,7 @@ export declare class CiamSettingsController {
             ciam_session_ttl_minutes: number;
             ciam_idle_timeout_minutes: number;
             ciam_idle_warning_seconds: number;
+            ciam_log_shipping_enabled: boolean;
             updated_at: string;
             agent_status: {
                 online: boolean;
@@ -187,8 +189,9 @@ export declare class CiamDirectoryController {
 }
 export declare class CiamAgentController {
     private readonly ciamService;
-    constructor(ciamService: CiamService);
-    syncNow(): Promise<{
+    private readonly auditService;
+    constructor(ciamService: CiamService, auditService: AuditService);
+    syncNow(req: Request): Promise<{
         online: boolean;
         createdCount: number;
         updatedCount: number;
@@ -219,6 +222,9 @@ export declare class AiCopilotController {
         base_url: string;
         system_prompt: string;
         allow_mcp_tools: boolean;
+    }>;
+    getAiStatus(): Promise<{
+        ready: boolean;
     }>;
     updateAiSettings(body: any, req: Request): Promise<{
         enabled: boolean;
@@ -264,7 +270,8 @@ export declare class AiCopilotController {
         };
         tools_used: string[];
     }>;
-    getTransactionLogs(limit?: string): Promise<{
+    getTransactionLogs(limit?: string, eventId?: string, category?: string, severity?: string, status?: string, search?: string, dateFrom?: string, dateTo?: string): Promise<{
         logs: import("../audit/transaction-log.entity").TransactionLog[];
     }>;
+    exportTransactionLogs(req: Request, res: Response, rawFormat?: string, limit?: string, eventId?: string, category?: string, severity?: string, status?: string, search?: string, dateFrom?: string, dateTo?: string): Promise<Response<any, Record<string, any>>>;
 }

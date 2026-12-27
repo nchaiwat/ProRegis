@@ -9,5 +9,11 @@ export declare class TransactionLog {
     recordsCount: number;
     durationMs: number;
     triggeredBy: string;
+    eventId: number | null;
+    severity: string;
+    actorUsername: string | null;
+    targetUsername: string | null;
+    shippedToCiam: boolean;
+    shippedAt: Date | null;
     createdAt: Date;
 }

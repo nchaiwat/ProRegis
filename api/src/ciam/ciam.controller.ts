@@ -17,6 +17,7 @@ import {
 import type { Request, Response } from 'express';
 import { CiamService, CIAM_FRAMEWORK_VERSION } from './ciam.service';
 import { AuditService } from '../audit/audit.service';
+import { formatTransactionLogsExport } from '../audit/event-taxonomy';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { RolesGuard, Roles } from '../auth/roles.guard';
 import { evaluateRateLimitOnly } from '../auth/bot-defense';
@@ -225,12 +226,35 @@ export class CiamDirectoryController {
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles('SYSTEM_ADMIN')
 export class CiamAgentController {
-  constructor(private readonly ciamService: CiamService) {}
+  constructor(
+    private readonly ciamService: CiamService,
+    private readonly auditService: AuditService,
+  ) {}
 
   @Post('sync-now')
   @HttpCode(HttpStatus.OK)
-  async syncNow() {
+  async syncNow(@Req() req: Request) {
+    const actor = (req as any).user?.username || 'admin';
+    const ip = extractClientIp(req);
     const result = await this.ciamService.runHeartbeatCycle(true);
+    await this.auditService.recordTransactionLog({
+      category: 'ciam_sso',
+      action: 'ciam_directory_sync',
+      status: result.online ? 'success' : 'failed',
+      eventId: 5301,
+      severity: 'INFO',
+      ipAddress: ip,
+      actorUsername: actor,
+      message: result.message,
+      triggeredBy: `user:${actor}`,
+      recordsCount: result.totalAccounts,
+      details: {
+        createdCount: result.createdCount,
+        updatedCount: result.updatedCount,
+        totalAccounts: result.totalAccounts,
+        online: result.online,
+      },
+    });
     return {
       status: result.online ? 'success' : 'offline',
       ...result,
@@ -249,9 +273,16 @@ export class AiCopilotController {
   ) {}
 
   @Get(['settings/ai', 'api/settings/ai'])
-  @UseGuards(JwtAuthGuard)
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SYSTEM_ADMIN')
   async getAiSettings(@Req() req: Request) {
     return this.ciamService.getAiSettings((req as any).user);
+  }
+
+  @Get(['ai/status', 'api/ai/status'])
+  @UseGuards(JwtAuthGuard)
+  async getAiStatus() {
+    return this.ciamService.getAiCopilotReadyStatus();
   }
 
   @Put(['settings/ai', 'api/settings/ai'])
@@ -287,9 +318,88 @@ export class AiCopilotController {
   @Get(['backoffice/transaction-logs', 'api/backoffice/transaction-logs'])
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('SYSTEM_ADMIN')
-  async getTransactionLogs(@Query('limit') limit?: string) {
+  async getTransactionLogs(
+    @Query('limit') limit?: string,
+    @Query('event_id') eventId?: string,
+    @Query('category') category?: string,
+    @Query('severity') severity?: string,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+    @Query('date_from') dateFrom?: string,
+    @Query('date_to') dateTo?: string,
+  ) {
     const parsedLimit = clampPagination(limit, 100, 1, 500);
-    const logs = await this.auditService.getTransactionLogs(parsedLimit);
+    const parsedEventId =
+      eventId && /^\d+$/.test(eventId.trim()) ? parseInt(eventId.trim(), 10) : undefined;
+    const logs = await this.auditService.queryTransactionLogs({
+      limit: parsedLimit,
+      eventId: parsedEventId,
+      category,
+      severity,
+      status,
+      search,
+      dateFrom,
+      dateTo,
+    });
     return { logs };
+  }
+
+  @Get(['backoffice/transaction-logs/export', 'api/backoffice/transaction-logs/export'])
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('SYSTEM_ADMIN')
+  async exportTransactionLogs(
+    @Req() req: Request,
+    @Res() res: Response,
+    @Query('format') rawFormat?: string,
+    @Query('limit') limit?: string,
+    @Query('event_id') eventId?: string,
+    @Query('category') category?: string,
+    @Query('severity') severity?: string,
+    @Query('status') status?: string,
+    @Query('search') search?: string,
+    @Query('date_from') dateFrom?: string,
+    @Query('date_to') dateTo?: string,
+  ) {
+    enforceEndpointRateLimit(req, res, 'audit_logs_export', 10, 60_000);
+    const format: 'csv' | 'json' | 'cef' =
+      rawFormat === 'json' || rawFormat === 'cef' ? rawFormat : 'csv';
+    const parsedLimit = clampPagination(limit, 200, 1, 500);
+    const parsedEventId =
+      eventId && /^\d+$/.test(eventId.trim()) ? parseInt(eventId.trim(), 10) : undefined;
+
+    const logs = await this.auditService.queryTransactionLogs({
+      limit: parsedLimit,
+      eventId: parsedEventId,
+      category,
+      severity,
+      status,
+      search,
+      dateFrom,
+      dateTo,
+    });
+
+    const actor = (req as any).user?.username || 'admin';
+    const ip = extractClientIp(req);
+    await this.auditService.recordTransactionLog({
+      category: 'spoke_app',
+      action: 'export_audit_logs',
+      status: 'success',
+      eventId: 5602,
+      severity: 'LOW',
+      ipAddress: ip,
+      actorUsername: actor,
+      message: `ส่งออกบันทึก Audit/Transaction Logs (${logs.length} รายการ, รูปแบบ ${format.toUpperCase()})`,
+      triggeredBy: `user:${actor}`,
+      recordsCount: logs.length,
+      details: { format, recordCount: logs.length },
+    });
+
+    const exported = formatTransactionLogsExport(logs, format);
+    const dateStamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    const filename = `ProRegis_Audit_Logs_${dateStamp}.${exported.extension}`;
+
+    res.setHeader('Content-Type', exported.contentType);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return res.send(Buffer.from(exported.content, 'utf8'));
   }
 }

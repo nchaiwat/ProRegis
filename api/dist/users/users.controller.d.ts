@@ -1,9 +1,11 @@
 import type { Request, Response } from 'express';
 import { UsersService } from './users.service';
 import { UserRole, UserStatus } from './user.entity';
+import { AuditService } from '../audit/audit.service';
 export declare class UsersController {
     private readonly usersService;
-    constructor(usersService: UsersService);
+    private readonly auditService;
+    constructor(usersService: UsersService, auditService: AuditService);
     getAllUsers(): Promise<{
         id: string;
         systemSeqId: number;
@@ -38,7 +40,7 @@ export declare class UsersController {
         telegramId: string | null;
         pinCode?: string | null;
         isAdAuth?: boolean;
-    }): Promise<{
+    }, req: Request): Promise<{
         success: boolean;
         message: string;
         user: {
@@ -60,7 +62,7 @@ export declare class UsersController {
         pinCode?: string | null;
         clearPin?: boolean;
         isAdAuth?: boolean;
-    }): Promise<{
+    }, req: Request): Promise<{
         success: boolean;
         message: string;
         user: {
@@ -74,7 +76,7 @@ export declare class UsersController {
         passwordPlain?: string;
         pinCode?: string | null;
         clearPin?: boolean;
-    }): Promise<{
+    }, req: Request): Promise<{
         success: boolean;
         message: string;
     }>;
@@ -82,14 +84,14 @@ export declare class UsersController {
         success: boolean;
         message: string;
     }>;
-    deleteUser(id: string): Promise<{
+    deleteUser(id: string, req: Request): Promise<{
         success: boolean;
         message: string;
     }>;
     getAllRolePermissions(): Promise<import("./role-permission.entity").RolePermission[]>;
     updateRolePermissions(roleName: string, body: {
         allowedMenus: string[];
-    }): Promise<{
+    }, req: Request): Promise<{
         success: boolean;
         message: string;
         data: import("./role-permission.entity").RolePermission;

@@ -3,7 +3,14 @@ import {
   isPasswordExpired,
   isPinRoleAllowed,
   LOCAL_PASSWORD_EXPIRY_DAYS,
+  UsersService,
 } from '../users/users.service';
+import {
+  resolveStandardEventMeta,
+  redactSecretsInValue,
+  buildCiamIngestEvent,
+  formatTransactionLogsExport,
+} from '../audit/event-taxonomy';
 import {
   evaluateBotDefense,
   evaluateRateLimitOnly,
@@ -49,10 +56,10 @@ import { BackofficeService } from '../backoffice/backoffice.service';
 import { resolveLogoutNavigation } from '../../../web/src/lib/auth-logout';
 import { UnauthorizedException, BadRequestException, HttpException, ForbiddenException } from '@nestjs/common';
 
-describe('Central IAM Framework v2.19.0 & Security Compliance Tests', () => {
+describe('Central IAM Framework v2.20.0 & Security Compliance Tests', () => {
   describe('Constants & Compliance Handshake', () => {
-    it('should have CIAM_FRAMEWORK_VERSION as 2.19.0', () => {
-      expect(CIAM_FRAMEWORK_VERSION).toBe('2.19.0');
+    it('should have CIAM_FRAMEWORK_VERSION as 2.20.0', () => {
+      expect(CIAM_FRAMEWORK_VERSION).toBe('2.20.0');
     });
 
     it('should include Central IAM VPS IP and Corporate Whitelist in ALLOWED_CIAM_IPS', () => {
@@ -340,7 +347,7 @@ describe('Central IAM Framework v2.19.0 & Security Compliance Tests', () => {
     it('should load all 5 blueprint markdown files with mermaid and zero real secrets', () => {
       const bpService = new SystemBlueprintService();
       const bp = bpService.getBlueprint();
-      expect(bp.framework_version).toBe('2.19.0');
+      expect(bp.framework_version).toBe('2.20.0');
       expect(bp.total_sections).toBe(5);
       expect(bp.sections.map((s) => s.filename)).toEqual([
         '01-architecture.md',
@@ -597,6 +604,173 @@ describe('Central IAM Framework v2.19.0 & Security Compliance Tests', () => {
         origin,
       });
       expect(portalIdle.targetUrl).toContain(`${ciamBaseUrl}/api/v1/oauth/logout?full_logout=1&reason=idle_timeout`);
+    });
+  });
+
+  describe('Group K: Admin-Only Settings, Windows Event IDs, Log Ingestion & Export (v2.20.0)', () => {
+    it('should map all Windows-aligned Event IDs accurately including SSO-04 vs 4725', () => {
+      expect(resolveStandardEventMeta({ category: 'auth', action: 'local_login_success' }).eventId).toBe(4624);
+      expect(resolveStandardEventMeta({ category: 'auth', action: 'login_failed' }).eventId).toBe(4625);
+      expect(resolveStandardEventMeta({ category: 'auth', action: 'manual_logout' }).eventId).toBe(4634);
+      expect(resolveStandardEventMeta({ category: 'ciam_sso', action: 'session_idle_timeout', details: { event_code: 'TO-01' } }).eventId).toBe(4647);
+      expect(resolveStandardEventMeta({ category: 'ciam_sso', action: 'login_success', details: { event_code: 'SSO-01' } }).eventId).toBe(4648);
+      expect(resolveStandardEventMeta({ category: 'ciam_sso', action: 'account_deactivated', details: { event_code: 'SSO-04' } })).toMatchObject({ eventId: 4625, severity: 'MEDIUM' });
+      expect(resolveStandardEventMeta({ category: 'ciam_sso', action: 'account_deactivated' })).toMatchObject({ eventId: 4725, severity: 'HIGH' });
+      expect(resolveStandardEventMeta({ category: 'system_setting', action: 'update_ciam_settings' }).eventId).toBe(4719);
+      expect(resolveStandardEventMeta({ category: 'ciam_sso', action: 'auto_provision_user' }).eventId).toBe(4720);
+      expect(resolveStandardEventMeta({ category: 'identity', action: 'user_enabled' }).eventId).toBe(4722);
+      expect(resolveStandardEventMeta({ category: 'ciam_sso', action: 'local_password_rotated' }).eventId).toBe(4723);
+      expect(resolveStandardEventMeta({ category: 'identity', action: 'admin_password_reset' }).eventId).toBe(4724);
+      expect(resolveStandardEventMeta({ category: 'identity', action: 'user_deleted' }).eventId).toBe(4726);
+      expect(resolveStandardEventMeta({ category: 'identity', action: 'user_role_changed' }).eventId).toBe(4728);
+      expect(resolveStandardEventMeta({ category: 'identity', action: 'user_updated' }).eventId).toBe(4738);
+      expect(resolveStandardEventMeta({ category: 'auth', action: 'account_locked' }).eventId).toBe(4740);
+      expect(resolveStandardEventMeta({ category: 'system_blueprint', action: 'view_system_blueprint' }).eventId).toBe(5105);
+      expect(resolveStandardEventMeta({ category: 'ciam_sso', action: 'ciam_directory_sync' }).eventId).toBe(5301);
+      expect(resolveStandardEventMeta({ category: 'security_break_glass', action: 'toggle_break_glass' })).toMatchObject({ eventId: 5601, severity: 'CRITICAL' });
+      expect(resolveStandardEventMeta({ category: 'spoke_app', action: 'export_crm_csv' }).eventId).toBe(5602);
+      expect(resolveStandardEventMeta({ category: 'spoke_app', action: 'custom_event' }).eventId).toBe(5603);
+    });
+
+    it('should redact nested secret fields and known token formats', () => {
+      const sanitized: any = redactSecretsInValue({
+        username: 'admin',
+        password: 'MyPassword!',
+        nested: {
+          client_secret: 'abc',
+          api_key: 'xyz',
+          token: 'jwt_value',
+          pinCode: '123456',
+          cookie: 'sid=1',
+          note: 'key sec_proregis_mgmt_2026 and sk-proj1234567890abcdef',
+        },
+      });
+      expect(sanitized.username).toBe('admin');
+      expect(sanitized.password).toBe('***REDACTED***');
+      expect(sanitized.nested.client_secret).toBe('***REDACTED***');
+      expect(sanitized.nested.api_key).toBe('***REDACTED***');
+      expect(sanitized.nested.token).toBe('***REDACTED***');
+      expect(sanitized.nested.pinCode).toBe('***REDACTED***');
+      expect(sanitized.nested.cookie).toBe('***REDACTED***');
+      expect(sanitized.nested.note).not.toContain('sec_proregis_mgmt_2026');
+      expect(sanitized.nested.note).not.toContain('sk-proj1234567890abcdef');
+    });
+
+    it('should build CIAM ingest payload and export CSV, ECS 8.11 JSON, and CEF', () => {
+      const sampleLog: any = {
+        id: 42,
+        category: 'ciam_sso',
+        action: 'login_success',
+        status: 'success',
+        ipAddress: '10.8.0.14',
+        message: 'เข้าสู่ระบบสำเร็จ',
+        details: JSON.stringify({ event_code: 'SSO-01', password: 'leak', username: 'chaiwat.n' }),
+        triggeredBy: 'user:chaiwat.n',
+        eventId: 4648,
+        severity: 'INFO',
+        actorUsername: 'chaiwat.n',
+        targetUsername: 'chaiwat.n',
+        shippedToCiam: true,
+        shippedAt: new Date('2026-12-27T03:00:00Z'),
+        createdAt: new Date('2026-12-27T03:00:00Z'),
+      };
+
+      const ingest = buildCiamIngestEvent(sampleLog);
+      expect(ingest.external_event_id).toBe('proregis-tx-42');
+      expect(ingest.event_id).toBe(4648);
+      expect(ingest.status).toBe('SUCCESS');
+      expect(ingest.details?.password).toBe('***REDACTED***');
+
+      const csv = formatTransactionLogsExport([sampleLog], 'csv');
+      expect(csv.extension).toBe('csv');
+      expect(csv.content).toContain('4648');
+      expect(csv.content).toContain('chaiwat.n');
+
+      const ecs = formatTransactionLogsExport([sampleLog], 'json');
+      const parsed = JSON.parse(ecs.content);
+      expect(parsed[0].ecs.version).toBe('8.11.0');
+      expect(parsed[0].service.version).toBe('2.20.0');
+      expect(parsed[0].event.code).toBe('4648');
+      expect(parsed[0].proregis.details.password).toBe('***REDACTED***');
+
+      const cef = formatTransactionLogsExport([sampleLog], 'cef');
+      expect(cef.extension).toBe('cef');
+      expect(cef.content).toContain('CEF:0|WindowAsia|ProRegis|2.20.0|4648|');
+      expect(cef.content).toContain('externalId=proregis-tx-42');
+    });
+
+    it('should ship logs non-blockingly, mark shipped on 200, and open circuit breaker on failure', async () => {
+      const marked: number[][] = [];
+      const mockAudit: any = {
+        markTransactionLogsShipped: async (ids: number[]) => {
+          marked.push(ids);
+        },
+      };
+      const service = new CiamService(
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        mockAudit,
+        {} as any,
+      );
+      jest.spyOn(service, 'getSetting').mockImplementation(async (k: string, fb = '') => {
+        const m: Record<string, string> = {
+          ciam_log_shipping_enabled: 'true',
+          ciam_break_glass_active: 'false',
+          ciam_base_url: 'https://ciam.windowasia.com',
+          ciam_m2m_key: 'sec_test_key',
+        };
+        return m[k] ?? fb;
+      });
+
+      const log: any = {
+        id: 101,
+        category: 'auth',
+        action: 'local_login_success',
+        status: 'success',
+        ipAddress: '127.0.0.1',
+        message: 'login ok',
+        details: null,
+        triggeredBy: 'user:admin',
+        eventId: 4624,
+        severity: 'INFO',
+        createdAt: new Date(),
+      };
+
+      const prevFetch = global.fetch;
+      try {
+        global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200 }) as any;
+        expect(await service.shipTransactionLogBestEffort(log)).toBe(true);
+        expect(marked).toEqual([[101]]);
+
+        global.fetch = jest.fn().mockResolvedValue({ ok: false, status: 500 }) as any;
+        expect(await service.shipTransactionLogBestEffort({ ...log, id: 102 })).toBe(false);
+        // Circuit breaker should prevent immediate second fetch
+        expect(await service.shipTransactionLogBestEffort({ ...log, id: 103 })).toBe(false);
+        expect((global.fetch as jest.Mock).mock.calls.length).toBe(1);
+      } finally {
+        global.fetch = prevFetch;
+      }
+    });
+
+    it('should strip settings menu permission for non-SYSTEM_ADMIN roles', async () => {
+      let saved: any = null;
+      const mockRoleRepo: any = {
+        findOne: async () => null,
+        create: (d: any) => d,
+        save: async (d: any) => {
+          saved = d;
+          return d;
+        },
+      };
+      const usersService = new UsersService({} as any, mockRoleRepo, {} as any);
+      await usersService.updateRolePermissions(UserRole.CRM_MANAGER, ['dashboard', 'crm', 'settings']);
+      expect(saved.allowedMenus).toEqual(['dashboard', 'crm']);
+
+      await usersService.updateRolePermissions(UserRole.SYSTEM_ADMIN, ['dashboard', 'settings']);
+      expect(saved.allowedMenus).toEqual(['dashboard', 'settings']);
     });
   });
 });

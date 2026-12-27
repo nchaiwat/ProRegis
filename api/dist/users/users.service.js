@@ -408,12 +408,15 @@ let UsersService = class UsersService {
         return this.rolePermissionRepository.find({ order: { role: 'ASC' } });
     }
     async updateRolePermissions(role, allowedMenus) {
+        const sanitizedMenus = role === user_entity_1.UserRole.SYSTEM_ADMIN
+            ? allowedMenus
+            : (allowedMenus || []).filter((menu) => menu !== 'settings');
         let perm = await this.rolePermissionRepository.findOne({ where: { role } });
         if (!perm) {
-            perm = this.rolePermissionRepository.create({ role, allowedMenus });
+            perm = this.rolePermissionRepository.create({ role, allowedMenus: sanitizedMenus });
         }
         else {
-            perm.allowedMenus = allowedMenus;
+            perm.allowedMenus = sanitizedMenus;
         }
         return this.rolePermissionRepository.save(perm);
     }

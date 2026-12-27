@@ -96,10 +96,36 @@ let AuthController = class AuthController {
         const breakGlassActive = (await this.getDynamicSetting('ciam_break_glass_active', 'false')).toLowerCase() === 'true';
         if (!user) {
             await this.auditService.logAction(usernameNormalized, 'LOGIN_FAILED', 'Auth', null, ipAddress, userAgent, { reason: 'Username not found in database', loginMethod });
+            await this.auditService.recordTransactionLog({
+                category: 'auth',
+                action: 'login_failed',
+                status: 'failed',
+                eventId: 4625,
+                severity: 'MEDIUM',
+                ipAddress,
+                actorUsername: usernameNormalized || 'anonymous',
+                targetUsername: usernameNormalized || null,
+                message: `เข้าสู่ระบบล้มเหลว: ไม่พบบัญชีผู้ใช้ '${usernameNormalized || '-'}'`,
+                triggeredBy: `user:${usernameNormalized || 'anonymous'}`,
+                details: { reason: 'Username not found in database', loginMethod },
+            });
             throw new common_1.UnauthorizedException('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
         }
         if (user.status === user_entity_1.UserStatus.SUSPENDED) {
             await this.auditService.logAction(user.username, 'LOGIN_FAILED', 'Auth', user.id, ipAddress, userAgent, { reason: 'Account status is suspended', loginMethod });
+            await this.auditService.recordTransactionLog({
+                category: 'auth',
+                action: 'login_failed',
+                status: 'failed',
+                eventId: 4625,
+                severity: 'MEDIUM',
+                ipAddress,
+                actorUsername: user.username,
+                targetUsername: user.username,
+                message: `เข้าสู่ระบบล้มเหลว: บัญชี '${user.username}' ถูกปิดการใช้งาน`,
+                triggeredBy: `user:${user.username}`,
+                details: { reason: 'Account status is suspended', loginMethod },
+            });
             throw new common_1.UnauthorizedException('บัญชีผู้ใช้นี้ถูกปิดการใช้งาน กรุณาติดต่อผู้ดูแลระบบ');
         }
         if (user.status === user_entity_1.UserStatus.LOCKED && user.lockedUntil) {
@@ -107,6 +133,19 @@ let AuthController = class AuthController {
             if (now < user.lockedUntil) {
                 const secondsLeft = Math.ceil((user.lockedUntil.getTime() - now.getTime()) / 1000);
                 await this.auditService.logAction(user.username, 'LOGIN_FAILED', 'Auth', user.id, ipAddress, userAgent, { reason: `Account locked (temporary lockout). Seconds left: ${secondsLeft}`, loginMethod });
+                await this.auditService.recordTransactionLog({
+                    category: 'auth',
+                    action: 'login_failed',
+                    status: 'failed',
+                    eventId: 4625,
+                    severity: 'MEDIUM',
+                    ipAddress,
+                    actorUsername: user.username,
+                    targetUsername: user.username,
+                    message: `เข้าสู่ระบบล้มเหลว: บัญชี '${user.username}' ถูกล็อคชั่วคราว`,
+                    triggeredBy: `user:${user.username}`,
+                    details: { reason: 'Account locked', secondsLeft, loginMethod },
+                });
                 throw new common_1.UnauthorizedException(`บัญชีผู้ใช้นี้ถูกล็อคเนื่องจากใส่รหัสผ่านผิดเกินกำหนด กรุณาลองใหม่ในอีก ${secondsLeft} วินาที`);
             }
             else {
@@ -174,6 +213,34 @@ let AuthController = class AuthController {
             if (!loginSuccess) {
                 await this.usersService.recordFailedAttempt(user);
                 await this.auditService.logAction(user.username, 'LOGIN_FAILED', 'Auth', user.id, ipAddress, userAgent, { reason: adError, loginMethod: 'AD', failedAttempts: user.failedAttempts });
+                await this.auditService.recordTransactionLog({
+                    category: 'auth',
+                    action: 'login_failed',
+                    status: 'failed',
+                    eventId: 4625,
+                    severity: 'MEDIUM',
+                    ipAddress,
+                    actorUsername: user.username,
+                    targetUsername: user.username,
+                    message: `เข้าสู่ระบบ Active Directory ล้มเหลว: '${user.username}'`,
+                    triggeredBy: `user:${user.username}`,
+                    details: { reason: adError, loginMethod: 'AD', failedAttempts: user.failedAttempts },
+                });
+                if (user.status === user_entity_1.UserStatus.LOCKED) {
+                    await this.auditService.recordTransactionLog({
+                        category: 'auth',
+                        action: 'account_locked',
+                        status: 'warning',
+                        eventId: 4740,
+                        severity: 'HIGH',
+                        ipAddress,
+                        actorUsername: user.username,
+                        targetUsername: user.username,
+                        message: `บัญชี '${user.username}' ถูกล็อคชั่วคราว 15 นาทีเนื่องจากใส่รหัสผ่านผิดเกินกำหนด`,
+                        triggeredBy: 'system:lockout',
+                        details: { failedAttempts: user.failedAttempts, loginMethod: 'AD' },
+                    });
+                }
                 throw new common_1.UnauthorizedException('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
             }
         }
@@ -197,6 +264,34 @@ let AuthController = class AuthController {
             if (!loginSuccess) {
                 await this.usersService.recordFailedAttempt(user);
                 await this.auditService.logAction(user.username, 'LOGIN_FAILED', 'Auth', user.id, ipAddress, userAgent, { reason: 'DB password or PIN incorrect', loginMethod: 'DB', failedAttempts: user.failedAttempts });
+                await this.auditService.recordTransactionLog({
+                    category: 'auth',
+                    action: 'login_failed',
+                    status: 'failed',
+                    eventId: 4625,
+                    severity: 'MEDIUM',
+                    ipAddress,
+                    actorUsername: user.username,
+                    targetUsername: user.username,
+                    message: `เข้าสู่ระบบล้มเหลว (รหัสผ่านหรือ PIN ไม่ถูกต้อง): '${user.username}'`,
+                    triggeredBy: `user:${user.username}`,
+                    details: { reason: 'DB password or PIN incorrect', loginMethod: 'DB', failedAttempts: user.failedAttempts },
+                });
+                if (user.status === user_entity_1.UserStatus.LOCKED) {
+                    await this.auditService.recordTransactionLog({
+                        category: 'auth',
+                        action: 'account_locked',
+                        status: 'warning',
+                        eventId: 4740,
+                        severity: 'HIGH',
+                        ipAddress,
+                        actorUsername: user.username,
+                        targetUsername: user.username,
+                        message: `บัญชี '${user.username}' ถูกล็อคชั่วคราว 15 นาทีเนื่องจากใส่รหัสผ่านผิดเกินกำหนด`,
+                        triggeredBy: 'system:lockout',
+                        details: { failedAttempts: user.failedAttempts, loginMethod: 'DB' },
+                    });
+                }
                 throw new common_1.UnauthorizedException('ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง');
             }
         }
@@ -214,6 +309,19 @@ let AuthController = class AuthController {
         const decodedToken = jwt.decode(token);
         (0, jwt_auth_guard_1.touchUserSessionActivity)((0, jwt_auth_guard_1.buildSessionKey)(user.username, decodedToken?.iat));
         await this.auditService.logAction(user.username, 'LOGIN_SUCCESS', 'Auth', user.id, ipAddress, userAgent, { loginMethod, breakGlassActive });
+        await this.auditService.recordTransactionLog({
+            category: 'auth',
+            action: loginMethod === 'AD' ? 'ad_login_success' : 'local_login_success',
+            status: 'success',
+            eventId: 4624,
+            severity: 'INFO',
+            ipAddress,
+            actorUsername: user.username,
+            targetUsername: user.username,
+            message: `เข้าสู่ระบบสำเร็จ (${loginMethod === 'AD' ? 'Active Directory' : 'Local DB'}): '${user.username}'`,
+            triggeredBy: `user:${user.username}`,
+            details: { loginMethod, breakGlassActive, role: user.role },
+        });
         if (breakGlassActive) {
             await this.auditService.recordTransactionLog({
                 category: 'security_break_glass',
@@ -327,7 +435,11 @@ let AuthController = class AuthController {
                 category: 'ciam_sso',
                 action: 'session_idle_timeout',
                 status: 'info',
+                eventId: 4647,
+                severity: 'LOW',
                 ipAddress,
+                actorUsername: username,
+                targetUsername: username,
                 message: `ระบบตัดเซสชันและออกจากระบบอัตโนมัติเนื่องจากไม่มีการใช้งานเกิน ${idleMinutes} นาที (Idle Timeout)`,
                 triggeredBy: 'system:idle_timeout',
                 details: {
@@ -335,6 +447,21 @@ let AuthController = class AuthController {
                     idle_minutes: idleMinutes,
                     user: username,
                 },
+            });
+        }
+        else if (username && username !== 'unknown') {
+            await this.auditService.recordTransactionLog({
+                category: 'auth',
+                action: 'manual_logout',
+                status: 'info',
+                eventId: 4634,
+                severity: 'INFO',
+                ipAddress,
+                actorUsername: username,
+                targetUsername: username,
+                message: `ออกจากระบบ (Manual Logout): '${username}'`,
+                triggeredBy: `user:${username}`,
+                details: { reason: body?.reason || 'manual' },
             });
         }
         return { status: 'ok', message: 'Logged out successfully' };

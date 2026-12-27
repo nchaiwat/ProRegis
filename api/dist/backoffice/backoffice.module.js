@@ -19,6 +19,7 @@ const sap_module_1 = require("../sap/sap.module");
 const products_module_1 = require("../products/products.module");
 const system_setting_entity_1 = require("./system-setting.entity");
 const audit_log_entity_1 = require("../audit/audit-log.entity");
+const audit_module_1 = require("../audit/audit.module");
 let BackofficeModule = class BackofficeModule {
 };
 exports.BackofficeModule = BackofficeModule;
@@ -28,6 +29,7 @@ exports.BackofficeModule = BackofficeModule = __decorate([
             typeorm_1.TypeOrmModule.forFeature([generation_log_entity_1.GenerationLog, production_order_entity_1.ProductionOrder, registration_entity_1.Registration, system_setting_entity_1.SystemSetting, audit_log_entity_1.AuditLog]),
             telegram_module_1.TelegramModule,
             sap_module_1.SapModule,
+            audit_module_1.AuditModule,
             (0, common_1.forwardRef)(() => products_module_1.ProductsModule),
         ],
         controllers: [backoffice_controller_1.BackofficeController],

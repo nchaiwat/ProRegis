@@ -400,10 +400,16 @@ export default function BackofficeLayout({ children }: { children: React.ReactNo
       (session?.role === "SYSTEM_ADMIN" && (!session.allowedMenus || session.allowedMenus.length === 0));
   });
 
-  const allowedAdminMenu = adminMenuItems.filter(item => 
-    session?.allowedMenus?.includes(item.key) || 
-    (session?.role === "SYSTEM_ADMIN" && (!session.allowedMenus || session.allowedMenus.length === 0))
-  );
+  const allowedAdminMenu =
+    session?.role === "SYSTEM_ADMIN"
+      ? adminMenuItems.filter(
+          (item) =>
+            session?.allowedMenus?.includes(item.key) ||
+            !session.allowedMenus ||
+            session.allowedMenus.length === 0 ||
+            item.key === "settings",
+        )
+      : [];
 
   const showAdminSection = allowedAdminMenu.length > 0;
 

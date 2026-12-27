@@ -14,6 +14,7 @@ const role_permission_entity_1 = require("./role-permission.entity");
 const users_service_1 = require("./users.service");
 const users_controller_1 = require("./users.controller");
 const telegram_module_1 = require("../telegram/telegram.module");
+const audit_module_1 = require("../audit/audit.module");
 let UsersModule = class UsersModule {
 };
 exports.UsersModule = UsersModule;
@@ -22,6 +23,7 @@ exports.UsersModule = UsersModule = __decorate([
         imports: [
             typeorm_1.TypeOrmModule.forFeature([user_entity_1.User, role_permission_entity_1.RolePermission]),
             telegram_module_1.TelegramModule,
+            audit_module_1.AuditModule,
         ],
         providers: [users_service_1.UsersService],
         controllers: [users_controller_1.UsersController],

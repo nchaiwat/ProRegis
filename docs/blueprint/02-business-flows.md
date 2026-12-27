@@ -144,3 +144,32 @@ sequenceDiagram
         Api-->>Widget: Rule-Based Read-Only Summary
     end
 ```
+
+---
+
+## 6. Centralized Spoke-to-CIAM Log Ingestion & Mode C Retry (v2.20.0)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Ctrl as Backoffice / Auth / Users / CRM
+    participant Audit as AuditService + EventTaxonomy
+    participant DB as PostgreSQL (transaction_logs)
+    participant CiamSvc as CiamService (Log Shipper)
+    participant CIAM as Central IAM (/api/v1/logs/ingest)
+
+    Ctrl->>Audit: recordTransactionLog(params)
+    Audit->>Audit: resolveStandardEventMeta (4624–5603) + redactSecretsInValue
+    Audit->>DB: INSERT transaction_logs (shipped_to_ciam = false)
+    Audit-->>Ctrl: Return immediately (Non-blocking)
+    Audit-)CiamSvc: setTransactionLogShipper callback (fire-and-forget)
+    alt ciam_log_shipping_enabled == true & Circuit Closed
+        CiamSvc->>CIAM: POST /api/v1/logs/ingest (X-Spoke-App-Code: proregis, timeout 2.5s)
+        alt 2xx OK
+            CiamSvc->>DB: UPDATE shipped_to_ciam = true, shipped_at = NOW()
+        else 404 / 429 / 5xx / Timeout
+            CiamSvc->>CiamSvc: Open Circuit Breaker 60s
+        end
+    end
+    Note over CiamSvc,CIAM: Mode C Heartbeat (120s) ส่งlogs[] ที่ shipped_to_ciam=false ตั้งแต่ serviceStartedAt (สูงสุด 100 รายการ/รอบ)
+```

@@ -15,13 +15,16 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.BackofficeController = void 0;
 const common_1 = require("@nestjs/common");
 const backoffice_service_1 = require("./backoffice.service");
+const audit_service_1 = require("../audit/audit.service");
 const jwt_auth_guard_1 = require("../auth/jwt-auth.guard");
 const roles_guard_1 = require("../auth/roles.guard");
 const api_security_1 = require("../common/api-security");
 let BackofficeController = class BackofficeController {
     backofficeService;
-    constructor(backofficeService) {
+    auditService;
+    constructor(backofficeService, auditService) {
         this.backofficeService = backofficeService;
+        this.auditService = auditService;
     }
     async generateCsv(body, req, res) {
         (0, api_security_1.enforceEndpointRateLimit)(req, res, 'qr_generate', 15, 60_000);
@@ -35,6 +38,19 @@ let BackofficeController = class BackofficeController {
                 return res.json({ success: true, rows });
             }
             const csvContent = this.backofficeService.buildCsv(rows);
+            await this.auditService.recordTransactionLog({
+                category: 'spoke_app',
+                action: 'export_qr_csv',
+                status: 'success',
+                eventId: 5602,
+                severity: 'LOW',
+                ipAddress,
+                actorUsername: actor,
+                message: `ส่งออกไฟล์ QR Batch CSV: DocNum ${body.docNum} (${body.quantity} ชิ้น)`,
+                triggeredBy: `user:${actor}`,
+                recordsCount: body.quantity,
+                details: { docNum: body.docNum, startSeq: body.startSeq, quantity: body.quantity },
+            });
             const filename = `QR_Batch_${body.docNum}_seq${String(body.startSeq).padStart(3, '0')}_qty${body.quantity}.csv`;
             res.setHeader('Content-Type', 'text/csv; charset=utf-8');
             res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -104,19 +120,51 @@ let BackofficeController = class BackofficeController {
     async getSettings() {
         return this.backofficeService.getSystemSettings();
     }
-    async updateSettings(body) {
+    async updateSettings(body, req) {
         if (!body.key || body.value === undefined || body.value === null) {
             throw new common_1.BadRequestException('Key and Value are required');
         }
         await this.backofficeService.updateSystemSetting(body.key, body.value);
+        const actor = req.user?.username || 'admin';
+        const ipAddress = req.headers['x-forwarded-for']?.split(',')[0]?.trim() ||
+            req.socket?.remoteAddress ||
+            null;
+        await this.auditService.recordTransactionLog({
+            category: 'system_setting',
+            action: 'update_system_setting',
+            status: 'success',
+            eventId: 4719,
+            severity: 'MEDIUM',
+            ipAddress,
+            actorUsername: actor,
+            message: `แก้ไขการตั้งค่าระบบทั่วไป: ${body.key}`,
+            triggeredBy: `user:${actor}`,
+            details: { key: body.key },
+        });
         return { success: true };
     }
     async testEmailSettings(body, req, res) {
         (0, api_security_1.enforceEndpointRateLimit)(req, res, 'test_email', 10, 60_000);
         return this.backofficeService.testSmtpSetting(body);
     }
-    async clearTestData(body) {
+    async clearTestData(body, req) {
         await this.backofficeService.clearTestData(body?.tables);
+        const actor = req.user?.username || 'admin';
+        const ipAddress = req.headers['x-forwarded-for']?.split(',')[0]?.trim() ||
+            req.socket?.remoteAddress ||
+            null;
+        await this.auditService.recordTransactionLog({
+            category: 'spoke_app',
+            action: 'clear_test_data',
+            status: 'warning',
+            eventId: 5603,
+            severity: 'HIGH',
+            ipAddress,
+            actorUsername: actor,
+            message: `ล้างข้อมูลการทดสอบในฐานข้อมูล`,
+            triggeredBy: `user:${actor}`,
+            details: { tables: body?.tables && body.tables.length > 0 ? body.tables : 'all_allowed' },
+        });
         return { success: true, message: 'ล้างข้อมูลการทดสอบที่เลือกเรียบร้อยแล้ว' };
     }
 };
@@ -251,8 +299,9 @@ __decorate([
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, roles_guard_1.RolesGuard),
     (0, roles_guard_1.Roles)('SYSTEM_ADMIN'),
     __param(0, (0, common_1.Body)()),
+    __param(1, (0, common_1.Req)()),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object]),
+    __metadata("design:paramtypes", [Object, Object]),
     __metadata("design:returntype", Promise)
 ], BackofficeController.prototype, "updateSettings", null);
 __decorate([
@@ -271,12 +320,14 @@ __decorate([
     (0, common_1.UseGuards)(jwt_auth_guard_1.JwtAuthGuard, roles_guard_1.RolesGuard),
     (0, roles_guard_1.Roles)('SYSTEM_ADMIN'),
     __param(0, (0, common_1.Body)()),
+    __param(1, (0, common_1.Req)()),
     __metadata("design:type", Function),
-    __metadata("design:paramtypes", [Object]),
+    __metadata("design:paramtypes", [Object, Object]),
     __metadata("design:returntype", Promise)
 ], BackofficeController.prototype, "clearTestData", null);
 exports.BackofficeController = BackofficeController = __decorate([
     (0, common_1.Controller)(['backoffice', 'api/backoffice']),
-    __metadata("design:paramtypes", [backoffice_service_1.BackofficeService])
+    __metadata("design:paramtypes", [backoffice_service_1.BackofficeService,
+        audit_service_1.AuditService])
 ], BackofficeController);
 //# sourceMappingURL=backoffice.controller.js.map

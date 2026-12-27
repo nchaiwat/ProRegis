@@ -22,6 +22,12 @@ let TransactionLog = class TransactionLog {
     recordsCount;
     durationMs;
     triggeredBy;
+    eventId;
+    severity;
+    actorUsername;
+    targetUsername;
+    shippedToCiam;
+    shippedAt;
     createdAt;
 };
 exports.TransactionLog = TransactionLog;
@@ -67,6 +73,33 @@ __decorate([
     (0, typeorm_1.Column)({ name: 'triggered_by', type: 'varchar', length: 100 }),
     __metadata("design:type", String)
 ], TransactionLog.prototype, "triggeredBy", void 0);
+__decorate([
+    (0, typeorm_1.Index)('idx_trans_logs_event_id'),
+    (0, typeorm_1.Column)({ name: 'event_id', type: 'int', nullable: true }),
+    __metadata("design:type", Object)
+], TransactionLog.prototype, "eventId", void 0);
+__decorate([
+    (0, typeorm_1.Index)('idx_trans_logs_severity'),
+    (0, typeorm_1.Column)({ type: 'varchar', length: 20, default: 'INFO' }),
+    __metadata("design:type", String)
+], TransactionLog.prototype, "severity", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ name: 'actor_username', type: 'varchar', length: 100, nullable: true }),
+    __metadata("design:type", Object)
+], TransactionLog.prototype, "actorUsername", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ name: 'target_username', type: 'varchar', length: 100, nullable: true }),
+    __metadata("design:type", Object)
+], TransactionLog.prototype, "targetUsername", void 0);
+__decorate([
+    (0, typeorm_1.Index)('idx_trans_logs_shipped'),
+    (0, typeorm_1.Column)({ name: 'shipped_to_ciam', type: 'boolean', default: false }),
+    __metadata("design:type", Boolean)
+], TransactionLog.prototype, "shippedToCiam", void 0);
+__decorate([
+    (0, typeorm_1.Column)({ name: 'shipped_at', type: 'timestamptz', nullable: true }),
+    __metadata("design:type", Object)
+], TransactionLog.prototype, "shippedAt", void 0);
 __decorate([
     (0, typeorm_1.Index)('idx_trans_logs_created_at'),
     (0, typeorm_1.CreateDateColumn)({ name: 'created_at', type: 'timestamptz' }),

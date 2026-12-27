@@ -442,13 +442,17 @@ export class UsersService implements OnApplicationBootstrap {
     return this.rolePermissionRepository.find({ order: { role: 'ASC' } });
   }
 
-  // Update allowed menus for a role
+  // Update allowed menus for a role (Section 17.1: settings strictly reserved for SYSTEM_ADMIN)
   async updateRolePermissions(role: string, allowedMenus: string[]): Promise<RolePermission> {
+    const sanitizedMenus =
+      role === UserRole.SYSTEM_ADMIN
+        ? allowedMenus
+        : (allowedMenus || []).filter((menu) => menu !== 'settings');
     let perm = await this.rolePermissionRepository.findOne({ where: { role } });
     if (!perm) {
-      perm = this.rolePermissionRepository.create({ role, allowedMenus });
+      perm = this.rolePermissionRepository.create({ role, allowedMenus: sanitizedMenus });
     } else {
-      perm.allowedMenus = allowedMenus;
+      perm.allowedMenus = sanitizedMenus;
     }
     return this.rolePermissionRepository.save(perm);
   }

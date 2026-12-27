@@ -18,7 +18,9 @@ import { User, UserRole, UserStatus } from '../users/user.entity';
 import { Registration } from '../registration/registration.entity';
 import { ProductionOrder } from '../production-order/production-order.entity';
 import { UsersService } from '../users/users.service';
-import { AuditService } from '../audit/audit.service';
+import { AuditService, setTransactionLogShipper } from '../audit/audit.service';
+import type { TransactionLog } from '../audit/transaction-log.entity';
+import { buildCiamIngestEvent } from '../audit/event-taxonomy';
 import { TelegramService, formatThaiDateTime } from '../telegram/telegram.service';
 import {
   revokeUserActiveSessions,
@@ -44,7 +46,7 @@ const PROTECTED_ADMIN_ACCOUNTS = new Set([
   'local_admin',
 ]);
 
-export const CIAM_FRAMEWORK_VERSION = '2.19.0';
+export const CIAM_FRAMEWORK_VERSION = '2.20.0';
 
 export const ALLOWED_CIAM_IPS = new Set([
   '157.173.219.153',
@@ -78,6 +80,9 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
   private pendingCommandResults: CommandResultItem[] = [];
   private forceFullSyncNext = false;
   private heartbeatCycleCount = 0;
+  private readonly serviceStartedAt = new Date();
+  private logShipCircuitOpenUntil = 0;
+  private logShipRateTimestamps: number[] = [];
   private lastHeartbeatStatus: {
     online: boolean;
     lastSyncAt: string | null;
@@ -123,10 +128,14 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
     });
     await this.seedCiamAndAiSettings();
     await this.refreshCache();
+    setTransactionLogShipper((log) => {
+      void this.shipTransactionLogBestEffort(log);
+    });
     this.startHeartbeatWorker();
   }
 
   onModuleDestroy() {
+    setTransactionLogShipper(null);
     if (this.heartbeatTimer) {
       clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
@@ -226,6 +235,13 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
         description: 'ระยะเวลานับถอยหลังแจ้งเตือนก่อนตัดเซสชันอัตโนมัติ (วินาที)',
         category: 'central_iam',
         dataType: 'integer',
+      },
+      {
+        key: 'ciam_log_shipping_enabled',
+        value: 'true',
+        description: 'เปิด/ปิดการส่งต่อ Security Logs ไปยัง Central IAM อัตโนมัติ (v2.20.0)',
+        category: 'central_iam',
+        dataType: 'boolean',
       },
 
       // Category: ai_copilot (Section 11 / Category E)
@@ -395,6 +411,7 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
     const sessionTtlMinutes = parseInt(await this.getSetting('ciam_session_ttl_minutes', '480'), 10) || 480;
     const idleTimeoutMinutes = parseInt(await this.getSetting('ciam_idle_timeout_minutes', '30'), 10) || 30;
     const idleWarningSeconds = parseInt(await this.getSetting('ciam_idle_warning_seconds', '60'), 10) || 60;
+    const logShippingEnabled = (await this.getSetting('ciam_log_shipping_enabled', 'true')).toLowerCase() === 'true';
 
     const updatedAt =
       this.settingsCache.get('ciam_base_url')?.updatedAt?.toISOString() || new Date().toISOString();
@@ -413,6 +430,7 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
         ciam_session_ttl_minutes: sessionTtlMinutes,
         ciam_idle_timeout_minutes: idleTimeoutMinutes,
         ciam_idle_warning_seconds: idleWarningSeconds,
+        ciam_log_shipping_enabled: logShippingEnabled,
         updated_at: updatedAt,
         agent_status: this.lastHeartbeatStatus,
       },
@@ -431,6 +449,7 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
       ciam_session_ttl_minutes?: number | string;
       ciam_idle_timeout_minutes?: number | string;
       ciam_idle_warning_seconds?: number | string;
+      ciam_log_shipping_enabled?: boolean | string;
     },
     actorUsername: string,
     ipAddress: string | null,
@@ -551,6 +570,18 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
           dataType: 'integer',
         });
         changedFields.push('ciam_idle_warning_seconds');
+      }
+    }
+
+    if (body.ciam_log_shipping_enabled !== undefined) {
+      const val = String(body.ciam_log_shipping_enabled).toLowerCase() === 'true' ? 'true' : 'false';
+      const current = await this.getSetting('ciam_log_shipping_enabled', 'true');
+      if (val !== current) {
+        await this.setSetting('ciam_log_shipping_enabled', val, {
+          category: 'central_iam',
+          dataType: 'boolean',
+        });
+        changedFields.push('ciam_log_shipping_enabled');
       }
     }
 
@@ -1502,6 +1533,20 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
       payload.accounts = accountsPayload;
     }
 
+    const logShippingEnabled =
+      (await this.getSetting('ciam_log_shipping_enabled', 'true')).toLowerCase() === 'true';
+    let unshippedLogs: TransactionLog[] = [];
+    if (logShippingEnabled && typeof this.auditService?.getUnshippedTransactionLogs === 'function') {
+      try {
+        unshippedLogs = await this.auditService.getUnshippedTransactionLogs(this.serviceStartedAt, 100);
+        if (unshippedLogs.length > 0) {
+          payload.logs = unshippedLogs.map(buildCiamIngestEvent);
+        }
+      } catch {
+        unshippedLogs = [];
+      }
+    }
+
     let createdCount = 0;
     let updatedCount = 0;
 
@@ -1542,6 +1587,11 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
       }
 
       const data = await res.json();
+      if (unshippedLogs.length > 0 && typeof this.auditService?.markTransactionLogsShipped === 'function') {
+        await this.auditService
+          .markTransactionLogsShipped(unshippedLogs.map((l) => l.id))
+          .catch(() => {});
+      }
       const newCommandResults: CommandResultItem[] = [];
 
       // 0. Sync configurable per-app idle_timeout_minutes if pushed by Central IAM (v2.15.0)
@@ -1838,8 +1888,86 @@ export class CiamService implements OnModuleInit, OnModuleDestroy {
   }
 
   // ---------------------------------------------------------------------------
+  // 5.5 Centralized Spoke-to-CIAM Log Ingestion (v2.20.0 Section 17.3)
+  // ---------------------------------------------------------------------------
+  async shipTransactionLogBestEffort(log: TransactionLog): Promise<boolean> {
+    try {
+      const shippingEnabled =
+        (await this.getSetting('ciam_log_shipping_enabled', 'true')).toLowerCase() === 'true';
+      const breakGlass =
+        (await this.getSetting('ciam_break_glass_active', 'false')).toLowerCase() === 'true';
+      if (!shippingEnabled || breakGlass) return false;
+
+      const now = Date.now();
+      if (now < this.logShipCircuitOpenUntil) return false;
+
+      // Client-side sliding-window cap: max 110 req/min (under CIAM 120 req/min limit)
+      this.logShipRateTimestamps = this.logShipRateTimestamps.filter((t) => now - t < 60_000);
+      if (this.logShipRateTimestamps.length >= 110) {
+        return false;
+      }
+      this.logShipRateTimestamps.push(now);
+
+      const baseUrl = (await this.getSetting('ciam_base_url', 'https://ciam.windowasia.com')).replace(
+        /\/+$/,
+        '',
+      );
+      const apiKey =
+        (await this.getSetting('ciam_m2m_key', '')) ||
+        (await this.getSetting('ciam_client_secret', 'sec_proregis_oauth_secret_2026'));
+
+      assertSafeOutboundUrl(baseUrl, {
+        allowInternalHost: false,
+        requireHttpsInProd: true,
+        label: 'Central IAM Base URL',
+      });
+
+      const eventPayload = buildCiamIngestEvent(log);
+      const res = await fetch(`${baseUrl}/api/v1/logs/ingest`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Spoke-App-Code': 'proregis',
+          'X-Management-API-Key': apiKey,
+        },
+        body: JSON.stringify({
+          app_code: 'proregis',
+          events: [eventPayload],
+        }),
+        redirect: 'manual',
+        signal: AbortSignal.timeout(2500),
+      });
+
+      if (res.ok) {
+        if (typeof this.auditService?.markTransactionLogsShipped === 'function') {
+          await this.auditService.markTransactionLogsShipped([log.id]).catch(() => {});
+        }
+        return true;
+      }
+
+      // Open circuit breaker for 60s on non-2xx (404/429/5xx) so heartbeat retries safely
+      this.logShipCircuitOpenUntil = Date.now() + 60_000;
+      return false;
+    } catch {
+      this.logShipCircuitOpenUntil = Date.now() + 60_000;
+      return false;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
   // 6. Category E: In-App AI Copilot & MCP Tools (Backoffice Only)
   // ---------------------------------------------------------------------------
+  async getAiCopilotReadyStatus(): Promise<{ ready: boolean }> {
+    await this.refreshCache();
+    const enabled = (await this.getSetting('ai_copilot_enabled', 'false')).toLowerCase() === 'true';
+    const provider = (await this.getSetting('ai_provider', 'google')).toLowerCase();
+    const rawKey = await this.getSetting('ai_api_key', '');
+    const hasApiKey = Boolean(rawKey && rawKey.trim().length > 0);
+    return {
+      ready: enabled && (hasApiKey || provider === 'ollama'),
+    };
+  }
+
   async getAiSettings(currentUser?: { role?: string }) {
     await this.refreshCache();
     const enabled = (await this.getSetting('ai_copilot_enabled', 'false')).toLowerCase() === 'true';

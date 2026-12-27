@@ -34,6 +34,27 @@ export class TransactionLog {
   @Column({ name: 'triggered_by', type: 'varchar', length: 100 })
   triggeredBy: string;
 
+  @Index('idx_trans_logs_event_id')
+  @Column({ name: 'event_id', type: 'int', nullable: true })
+  eventId: number | null;
+
+  @Index('idx_trans_logs_severity')
+  @Column({ type: 'varchar', length: 20, default: 'INFO' })
+  severity: string;
+
+  @Column({ name: 'actor_username', type: 'varchar', length: 100, nullable: true })
+  actorUsername: string | null;
+
+  @Column({ name: 'target_username', type: 'varchar', length: 100, nullable: true })
+  targetUsername: string | null;
+
+  @Index('idx_trans_logs_shipped')
+  @Column({ name: 'shipped_to_ciam', type: 'boolean', default: false })
+  shippedToCiam: boolean;
+
+  @Column({ name: 'shipped_at', type: 'timestamptz', nullable: true })
+  shippedAt: Date | null;
+
   @Index('idx_trans_logs_created_at')
   @CreateDateColumn({ name: 'created_at', type: 'timestamptz' })
   createdAt: Date;

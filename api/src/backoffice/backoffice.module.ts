@@ -10,12 +10,14 @@ import { SapModule } from '../sap/sap.module';
 import { ProductsModule } from '../products/products.module';
 import { SystemSetting } from './system-setting.entity';
 import { AuditLog } from '../audit/audit-log.entity';
+import { AuditModule } from '../audit/audit.module';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([GenerationLog, ProductionOrder, Registration, SystemSetting, AuditLog]),
     TelegramModule,
     SapModule,
+    AuditModule,
     forwardRef(() => ProductsModule),
   ],
   controllers: [BackofficeController],

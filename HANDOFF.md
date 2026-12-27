@@ -1,10 +1,10 @@
 # ProRegis — Engineering Handoff Document (HANDOFF.md)
 
-**อัปเดตล่าสุด:** 16 ธันวาคม 2026  
-**สถานะระบบ:** Production Ready (Full Compliance with Central IAM Standard Specification v2.19.0 + OWASP API Security Top 10 + Entry-Origin-Aware Logout)  
-**Latest Feature:** อัปเกรดมาตรฐานจาก v2.17.0 เป็น **v2.19.0** (ครอบคลุม v2.18.0 OWASP API Security Top 10 และ v2.19.0 Entry-Origin-Aware Logout & Strict Local Logout Isolation)  
+**อัปเดตล่าสุด:** 27 ธันวาคม 2026  
+**สถานะระบบ:** Production Ready (Full Compliance with Central IAM Standard Specification v2.20.0 + Admin-Only Settings + Event ID Taxonomy + Spoke Log Ingestion)  
+**Latest Feature:** อัปเกรดมาตรฐานจาก v2.19.0 เป็น **v2.20.0** (หมวด K: Strict Admin-Only Settings Visibility, Windows-Aligned Event IDs `4624`–`5603`, Centralized Spoke-to-CIAM Log Ingestion, Expandable Audit Log Explorer & CSV/ECS/CEF Export)  
 **สถาปัตยกรรมหลัก (Architecture Mode):** **Mode A: Cloud Two-Way (Full Two-Way Integration)** พร้อมกลไกเสริม **Mode C (Outbound Reverse Heartbeat 120s & Instant Sync)**  
-**ขอบเขตงาน:** ระบบหลังบ้าน (Backoffice) — Enterprise Central IAM Integration (v2.19.0), Entry-Origin-Aware Logout (หมวด 5.3), OWASP API Security Top 10 (หมวด J), Coordinated SSO Idle Timeout & `prompt=login` (หมวด H), Clock-Skew-Proof HMAC Login Challenge (หมวด F), In-App System Blueprint (หมวด I), In-App AI Copilot Read-Only Tools & CIAM MCP SSE (หมวด E), Mandatory Audit IP Logging, 90-Day Password Rotation (หมวด G)
+**ขอบเขตงาน:** ระบบหลังบ้าน (Backoffice) — Enterprise Central IAM Integration (v2.20.0), Admin-Only Settings & Log Ingestion (หมวด K), Entry-Origin-Aware Logout (หมวด 5.3), OWASP API Security Top 10 (หมวด J), Coordinated SSO Idle Timeout & `prompt=login` (หมวด H), Clock-Skew-Proof HMAC Login Challenge (หมวด F), In-App System Blueprint (หมวด I), In-App AI Copilot Read-Only Tools & CIAM MCP SSE (หมวด E), Mandatory Audit IP Logging, 90-Day Password Rotation (หมวด G)
 
 ---
 
@@ -33,7 +33,23 @@
 
 ---
 
-## 2. สรุปการส่งมอบล่าสุด (Latest Release Summary: v2.19.0)
+## 2. สรุปการส่งมอบล่าสุด (Latest Release Summary: v2.20.0)
+
+การอัปเกรดจากมาตรฐาน Central IAM **v2.19.0 &rarr; v2.20.0** (หมวด K ข้อ 17) ดำเนินการครบทั้ง 5 ขั้นตอนแล้ว:
+- **Strict Admin-Only Settings Visibility (ข้อ 17.1):**
+  - ล็อก `GET /api/settings/ai` เป็น `@Roles('SYSTEM_ADMIN')` และเปิด `GET /api/ai/status` คืนเฉพาะ `{ ready: boolean }` สำหรับ [`SpokeCopilotWidget.tsx`](file:///d:/Python/ProRegis/web/src/app/backoffice/SpokeCopilotWidget.tsx)
+  - บังคับ Redirect Non-Admin ทันทีใน [`settings/page.tsx`](file:///d:/Python/ProRegis/web/src/app/backoffice/settings/page.tsx) และ [`logs/page.tsx`](file:///d:/Python/ProRegis/web/src/app/backoffice/logs/page.tsx), Hard-guard เมนู Admin ใน [`layout.tsx`](file:///d:/Python/ProRegis/web/src/app/backoffice/layout.tsx) และตัด `'settings'` ออกอัตโนมัติใน `UsersService.updateRolePermissions()` สำหรับ Role ที่ไม่ใช่ `SYSTEM_ADMIN`
+- **Windows-Aligned Event ID Taxonomy & Secret Redaction (ข้อ 17.2):**
+  - เพิ่มคอลัมน์แบบ Additive-Only ใน `transaction_logs` (`event_id`, `severity`, `actor_username`, `target_username`, `shipped_to_ciam`, `shipped_at`) ปลอดภัยต่อ `synchronize: true`
+  - สร้าง [`event-taxonomy.ts`](file:///d:/Python/ProRegis/api/src/audit/event-taxonomy.ts) แปลงรหัส `4624`–`5603` (แยก `SSO-04` -> `4625` ออกจาก `account_deactivated` -> `4725`), กรองความลับก่อนบันทึก/ส่งออก และผูก Audit Hooks ใน `AuthController`, `UsersController`, `BackofficeController`, `CrmController`, `CiamAgentController`
+- **Centralized Spoke-to-CIAM Log Ingestion (ข้อ 17.3):**
+  - เชื่อม `AuditService` → `CiamService` ผ่าน Callback `setTransactionLogShipper` (Zero-DI / No Circular Dependency) ส่ง Log แบบ Fire-and-Forget ไปยัง `POST /api/v1/logs/ingest` พร้อม `external_event_id: proregis-tx-{id}`, Circuit Breaker 60 วินาที, Rate Cap `110/min` และสวิตช์ `ciam_log_shipping_enabled` ในแท็บ Central IAM
+  - รอบ Heartbeat 120 วินาทีแนบ `logs[]` สูงสุด 100 รายการที่ยังไม่ได้ส่ง (เฉพาะรายการใหม่ตั้งแต่ `serviceStartedAt`)
+- **Expandable Audit Log Explorer & Export (ข้อ 17.4–17.5):**
+  - อัปเกรด [`logs/page.tsx`](file:///d:/Python/ProRegis/web/src/app/backoffice/logs/page.tsx) เป็นตารางคลิกขยายแถว (Expandable Drawer), กรอง `Search` / `Event ID` / `Category` / `Severity` / `Status`, แสดง badge `CIAM Sync` และ Export `CSV` / `JSON (ECS 8.11)` / `CEF` ผ่าน `GET /api/backoffice/transaction-logs/export`
+- **Framework Compliance Handshake:** อัปเดต `CIAM_FRAMEWORK_VERSION` เป็น `'2.20.0'` ใน [`ciam.service.ts`](file:///d:/Python/ProRegis/api/src/ciam/ciam.service.ts) และ [`ciam_agent.py`](file:///d:/Python/ProRegis/ciam_agent.py)
+
+### สรุปรุ่นก่อนหน้า (v2.19.0)
 
 การอัปเกรดจากมาตรฐาน Central IAM **v2.17.0 &rarr; v2.19.0** (ครอบคลุม v2.18.0 OWASP API Security Top 10 และ v2.19.0 Entry-Origin-Aware Logout) ดำเนินการครบถ้วนแล้ว:
 - **Entry-Origin-Aware Logout & Strict Local Logout Isolation (หมวด 5.3, 10.6, 14.3 — v2.19.0):**
